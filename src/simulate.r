@@ -33,7 +33,7 @@ tPn = data.frame(ini = strsplit(tPn.io(tPn.0), ";")[[1]], uniqID = tPn.0$uniqID)
 
 ##### Initiate record dataframes #####
 rec.host = rec.transposon = rec.offspring = rec.gRecom = rec.tpnCount = matrix(NA, nrow = gEn.max + 1, ncol = hPop <- xIn("host organism constant population size"))
-rec.Fitness = cbind(rec.host,rec.host); rec.Fitness[1,] = 1/(hPop*2)
+rec.Fitness = cbind(rec.host,rec.host); rec.Fitness[1,] = 1
 sim.df.col = c("familyTree", "hARecomRate", "transposon", "tpnFail", "host")
 sim.df = as.data.frame(matrix("", nrow = hPop, ncol = length(sim.df.col)))
 colnames(sim.df) = sim.df.col
@@ -127,11 +127,12 @@ repeat{
   s0.tpnSeg$tpn = tPn.flat(s0.tpnSeg$tpn, ori = 1)
 
   # 5 Repopulate
-  rec.Fitness[gEn + 1,] = s0.tpnSeg$fitness/sum(s0.tpnSeg$fitness)
-  fTree = as.data.frame(matrix(rep(sample(seq_len(nrow(s0.tpnSeg)), hPop * ifelse(host.0$cell=="haploid", 1, 2), replace = T, prob = as.numeric(rec.Fitness[gEn + 1,])), ifelse(host.0$cell=="haploid", 2, 1)), ncol = 2))
+  rec.Fitness[gEn + 1,] = s0.tpnSeg$fitness
+  fTree = as.data.frame(matrix(rep(sample(seq_len(nrow(s0.tpnSeg)), hPop * ifelse(host.0$cell=="haploid", 1, 2), replace = T, prob = as.numeric(rec.Fitness[gEn + 1,]/sum(rec.Fitness[gEn + 1,]))), ifelse(host.0$cell=="haploid", 2, 1)), ncol = 2))
   fTree$V1.tpn = s0.tpnSeg$tpn[fTree$V1]
   fTree$V2.tpn = tPn.flat(s0.tpnSeg$tpn[fTree$V2], ori = 0)
   fTree$har = h1.mod((sim.df$hARecomRate[s0.tpnSeg$host[fTree$V1]] + sim.df$hARecomRate[s0.tpnSeg$host[fTree$V2]]) / 2, host.0$hAReomH1)
+
   # 6 Inherit appropriate parameters
   sim.df$familyTree = paste(fTree[,1], fTree[,2], sep = ";")
   sim.df$transposon = gsub("^;","", gsub(";$","", paste(fTree[,3], fTree[,4], sep = ";")))
