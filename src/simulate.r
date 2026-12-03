@@ -116,10 +116,12 @@ repeat{
   if(any(sim.df$tpnFail != "")){
     t0 = strsplit(sim.df$tpnFail, ";")
     for(i in which(sim.df$tpnFail != "")){
-      t0[[i]] = substr(t0[[i]], 1, 1)
+      t0[[i]] = substr(t0[[i]], 2, 2) # chromosome digit ("g0SPD_xxxx" -> "0"), not the g/i prefix
       s0.fit$fitness[c(i, hPop + i)] = s0.fit$fitness[c(i, hPop + i)] * !c("0" %in% t0[[i]], "1" %in% t0[[i]])
     };rm(i,t0)
   }
+  # without recombination or homologous repair, a chromosome can only lose all transposons via an unrepaired jump (DSB), which must leave it unable to reproduce
+  if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(!(paste(s0.fit$host, s0.fit$chromosome)[s0.fit$fitness > 0] %in% paste(s0.tpn$host, s0.tpn$chromosome)))){stop("Transposon-free chromosome remains reproducible without recombination")}
   s0.tpnSeg = aggregate(tpn ~ host + chromosome, data = s0.tpn, FUN = function(x){return(paste(x, collapse = ";"))})
   s0.tpnSeg = merge(s0.tpnSeg, s0.fit, all = T)
   s0.tpnSeg = s0.tpnSeg[order(s0.tpnSeg$chromosome, s0.tpnSeg$host),]
