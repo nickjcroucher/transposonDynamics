@@ -1,1 +1,283 @@
 # transposonDynamics
+
+A discrete-time, individual-based model of transposon ecology inside a bacterial (or diploid) host population. Each generation, hosts reproduce in proportion to their fitness (Wright–Fisher), their transposons jump and copy, and genomes may recombine. The model records how transposon number, location and activity change over time.
+
+The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene fitness comes from Tn-seq data.
+
+- [Quick start](#quick-start)
+- [How the model works](#how-the-model-works)
+- [Inputs](#inputs)
+- [Outputs](#outputs)
+- [Best practice](#best-practice)
+- [Repository layout](#repository-layout)
+- [Changes that affect results](#changes-that-affect-results)
+
+## Quick start
+
+Run everything from `src/`: the scripts use paths relative to it (`../raw`, `../data`).
+
+```bash
+cd src
+Rscript simulate.r ../raw/input.csv ../raw/seed.csv 1 ../raw/scenario.csv 513218
+```
+
+| Argument | Meaning |
+|---|---|
+| 1 | Run parameters (`raw/input.csv`) |
+| 2 | Seed list, one integer per line, no header (`raw/seed.csv`) |
+| 3 | Seed index: which line of the seed list to use |
+| 4 | Scenario table (`raw/scenario.csv`) |
+| 5 | Scenario number: the data row of the scenario table (header excluded) |
+
+To run a batch, put one `seed index,scenario number` pair per line (no header) in `data/rerun.csv`. Then call `simMaster.sh` with a line number of that file:
+
+```bash
+bash simMaster.sh ../raw/input.csv ../raw/seed.csv ../raw/scenario.csv 1
+```
+
+On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
+
+### Requirements
+
+- R ≥ 4.3 with `beeswarm`; the tests also need `testthat` (≥ 3.0.0) and `withr`. `env.yaml` and the `Dockerfile` build the same environment (`ghcr.io/nickjcroucher/transposondynamics`).
+- Internet access: `func.r` and `func_analysis.r` source helper scripts (`eta.r`, `colour.r`) from GitHub at start-up.
+- `data/<accession>.gff`, made by `ref_genome_prep.sh` (needs NCBI `datasets`).
+- `data/gFitness.csv`, made by `gFitness.r` from Tn-seq counts (`data/tnseq.csv`).
+- `raw/template-tpn.csv`, `raw/template-host.csv` and `raw/scenario.csv`, made by `setScenario.r`.
+
+## How the model works
+
+### Genome and population
+
+- **Genome.** The GFF gives the gene order. Each gene owns the intergenic region in front of it, and the first gene's intergenic region spans the origin. Every host carries two chromosome copies, numbered 0 and 1. In a haploid these are sister copies of one replicating genome; in a diploid they are homologues.
+- **Population.** The population size is constant (`host organism constant population size`, 1,000 by default).
+- **Genotypes.** At the start, each host draws its genotype from a small pool of genome variants (`host genome variation`). Each variant carries a Poisson number of transposons (at least 1). They are placed at random but never in genes with fitness below 0.01.
+- **Transposon traits.** Each transposon carries its own traits: size, jump rate, copy rate, how those rates are modified, and copy direction. It also carries a `valid` flag: a transposon that another insertion lands inside becomes invalid, and an invalid transposon can no longer jump or copy.
+
+### One generation
+
+```mermaid
+flowchart TD
+    S([Start]) --> I[Initial population]
+    I --> R[Record generation]
+    R --> P{Plot generation?}
+    P -- yes --> PS[sim_summary.r]
+    P -- no --> E{Last generation?}
+    PS --> E
+    E -- yes --> X([Final summary and export])
+    E -- no --> F1
+
+    subgraph REP [1. Reproduction]
+        F1[Fitness per chromosome copy] --> F2[Penalise unrepaired breaks]
+        F2 --> F3{Any fitness above 0?}
+        F3 -- yes --> F4[Sample parents by fitness]
+    end
+
+    subgraph TPN [2. Transposon activity]
+        T1[Set jump and copy rates] --> T2[Jump]
+        T1 --> T3[Copy]
+        T2 --> T4[Overlap check]
+        T3 --> T4
+        T4 --> T5{Any transposons left?}
+    end
+
+    subgraph REC [3. Recombination]
+        C0{Recombination possible?} -- yes --> C1[Pick hotspot blocks]
+        C1 --> C2[Choose one donor per block]
+        C2 --> C3[Swap transposons in blocks]
+    end
+
+    F4 --> T1
+    T5 -- yes --> C0
+    C0 -- no --> H[Harmonise records]
+    C3 --> H
+    H --> NX([Next generation: back to Record generation])
+    F3 -- no --> XH([Host population eliminated])
+    T5 -- no --> XT([Transposons eliminated])
+    XH --> X
+    XT --> X
+```
+
+1. **Record.** Every generation is saved to `tPn--<seed>_<scenario>.rda`. Every `plotEvery` generations, and once at the end, `sim_summary.r` updates the plots.
+2. **Reproduction (Wright–Fisher).**
+   - Each chromosome copy's fitness is the product, over its transposons, of the fitness of the gene each one sits in (1 for an intergenic site), minus size × `transposonEffect`, with a floor of 0.
+   - A copy with an unrepaired break from the last generation gets fitness 0. So does the whole host if both haploid sister copies were broken.
+   - Parents are sampled in proportion to fitness. A haploid offspring gets one sampled copy, duplicated; a diploid gets two.
+   - If every fitness is 0, the host population is eliminated and the run stops.
+3. **Transposon activity.**
+   - Rates are set per transposon. `charlesworth` divides them by the host's transposon count, `evolving` multiplies them by heritable noise, and genotoxic generations can silence or boost jump rates.
+   - Jumps are described in the next diagram.
+   - Copying inserts a Poisson number of copies (at least 1) at random sites. A copy is kept only if its direction from the origin matches `copyDir`.
+   - An insertion that lands inside another transposon makes that transposon invalid.
+   - If no transposons are left, the run stops.
+4. **Recombination** (only if `recom > 0`). Hosts with a recombination-machinery gene disrupted on both copies skip it. For the rest, the number of hotspot genes is Poisson, scaled by `recom` and genome size. Hotspots grow into blocks, each block takes its DNA from one donor, and the recipient's transposons in that DNA are swapped for the donor's. See [Recombination](#recombination).
+5. **Harmonise.** Transposon records from all stages are merged and checked for overlaps, and the next generation starts.
+
+### What happens when a transposon jumps
+
+A jump cuts the transposon out of its site and leaves a double-strand break. The host repairs that break by homologous recombination with probability `homologousAutoRecom`; that probability is inherited as the parents' mean and may evolve (`hAReomH1`).
+
+```mermaid
+flowchart TD
+    J[Transposon jumps] --> N[Lands at a random site]
+    J --> B{Break repaired?}
+    B -- yes --> H{Sister site has the same insertion?}
+    H -- yes --> K[Source site keeps a copy]
+    H -- no --> E[Source site loses it]
+    B -- no --> F[Break recorded]
+    F --> L1[Broken copy: fitness 0]
+    F -. recombined over .-> R[Break cleared]
+    J --> D{Haploid sister copy jumped too?}
+    D -- yes --> L[Host: fitness 0]
+```
+
+- **Landing site.** The new site is uniform over both chromosome copies, so a transposon can move to the other copy.
+- **Repair.** The break is repaired with probability `homologousAutoRecom`. Repair copies the matching stretch of the other chromosome copy. If that copy has the same insertion at the same site, the source site gets the transposon back; otherwise it ends up empty.
+- **Unrepaired break.** An unrepaired break is recorded in `tpnFail`, and the broken copy has fitness 0 in the next generation. If recombination that generation covers the broken gene, the break is cleared.
+- **Both haploid sister copies.** If the matching transposons on both haploid sister copies jump in the same generation, the host's fitness is 0 in the next generation, whether or not the breaks are repaired.
+
+So when a copy's only transposon jumps away and the break isn't repaired, the empty copy can't become a parent.
+
+### Recombination
+
+- **Who recombines.** A host recombines only if `recom > 0` and it still has at least one working copy of every recombination-machinery gene (`genes for recombination mechanism` in `input.csv`).
+- **Hotspots and blocks.** Hotspot genes grow into contiguous blocks (`gRc.prob`, `gpSel`). Blocks can wrap past the last gene back to the first.
+- **Donors.** Each block takes all of its DNA from one donor: a random other host and copy for haploids, or the host's own other copy for diploids.
+- **Exchange.** In each block, the recipient loses the transposons in the block's genes and in the intergenic regions between those genes. It gains the donor's transposons at the same positions, on the same recipient chromosome. If both recipient copies take the same donor segment, both receive the donor's transposons.
+- **`recomH1`.** With `homeostatic`, the recombination rate rises with transposon load (genome size). With `switch`, it doesn't.
+
+## Inputs
+
+### `raw/input.csv`: run parameters (`Type,Value,Note`)
+
+| Type | Meaning |
+|---|---|
+| `ref genome` | Assembly accession; `data/` must contain a GFF whose file name starts with it |
+| `gene fitness` | Path to the gene fitness table; genes missing from it get fitness 0 |
+| `genes for recombination mechanism` | `;`-separated locus tags |
+| `essential gene scheme` | `strict` (fitness 0 only), `relaxed` (below 25th percentile set to 0), `core` (below median set to 0) |
+| `host organism constant generation number` | Generations to simulate |
+| `host organism constant population size` | Hosts per generation |
+| `host genome variation` | Number of starting genome variants |
+| `host genetic variation` | Allelic variation per gene (1–26), used to label genotypes |
+| `transposon population size per genome mean` | Poisson mean of starting transposons per variant |
+| `percentage transposon perturbation genotoxic` | % chance a transposon cannot jump in a genotoxic generation |
+| `percentage chance transposon perturbation boost` | % chance its jump rate is multiplied in a genotoxic generation |
+| `percentage amplitude transposon perturbation boost` | That jump-rate multiplier, in % |
+| `full result` | `yes` keeps every generation in the output; otherwise 11 evenly spaced generations |
+
+### Scenario tables (made by `setScenario.r`)
+
+- **`raw/template-tpn.csv`** has one row per transposon type: `gene, location, generation, valid, uniqID, size, jumpRate, jumpH1, copyRate, copyH1, copyDir`. `jumpH1` and `copyH1` are `fixed`, `charlesworth` or `evolving`. `copyDir` is `both`, `terminus` or `origin`.
+- **`raw/template-host.csv`** has one row per host type: `recom, recomH1, cell, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic`. `genotoxic` is the number of genotoxic events in a run.
+- **`raw/scenario.csv`** has `transposon, host` columns: transposon `uniqID`s (`;`-separated for several) and a host-template row number.
+
+`func.r` picks the files ending in `-tpn.csv` and `-host.csv` from `raw/`, so keep exactly one of each there.
+
+### Transposon notation
+
+Each host's transposons are stored as one string, with transposons separated by `;` and fields by `!`, in the column order of `template-tpn.csv`:
+
+```
+g0SPD_1279!430!0!TRUE!QDA!1000!1e-05!fixed!0!fixed!both
+```
+
+The first field is `g` (in a gene) or `i` (in the intergenic region in front of it), then the chromosome copy (`0` or `1`), then the locus tag. Next come the position inside that region, the generation the transposon last moved, and the remaining traits.
+
+## Outputs
+
+All outputs go to `data/`, named after the seed index and scenario number:
+
+| File | Content |
+|---|---|
+| `tPn--<seed>_<scenario>.rda` | Per-generation records, saved every generation: `rec.transposon` (transposon strings per host), `rec.offspring` (parent rows), `rec.host` (recombined genes as `gene index!donor host!donor copy`), `rec.tpnCount`, `rec.gRecom`, `rec.Fitness`, plus the final `sim.df` and genome templates `hOst` |
+| `ana--<seed>-<scenario>.pdf` | Plots: genealogy, fitness and copy-number distributions, transposon age, and the fitness and recombination genes hit |
+| `ana--<seed>_<scenario>.rda` | The data behind those plots |
+
+The console log ends with `simulation completed`, preceded by `Transposons eliminated: gen N` or `Host population eliminated: gen N` if the run stopped early.
+
+## Best practice
+
+### Running
+
+- **Run from `src/`.** All paths are relative to it.
+- **Give each run its own seed and scenario pair.** Outputs are named after the pair, so two runs with the same pair overwrite each other, including runs in other folders that share `data/`.
+- **Keep `data/` out of git.** It is already ignored. Results, GFF and fitness files belong there, not in commits.
+- **Check the end of every log.** A finished run prints `print(warnings())`. Treat any warning from `simulate.r` as a bug to investigate, not noise. Several real model errors first showed up only as R warnings.
+
+### Plotting interval and runtime
+
+`sim_summary.r` re-plots every generation so far, so each call costs about 1.3 s × the generation number. Most of that is the fitness beeswarm (2 × population points per generation). `simulate.r` therefore runs it every `plotEvery` generations (default 5) and once more when the run ends. Intermediate plots are then at most `plotEvery - 1` generations old.
+
+Estimated runtime for 200 generations with 1,000 hosts:
+
+| Scenario type | Plot every generation | Plot every 5 generations |
+|---|---|---|
+| No recombination (haploid) | ~7.8 h | ~1.9 h |
+| `recom = 0.1`, haploid | ~10.4 h | ~4.5 h |
+| `recom = 0.1`, diploid | ~9.8 h | ~3.9 h |
+
+Raise `plotEvery` for large batches where intermediate plots don't matter. Replacing the fitness beeswarm with a cheaper plot (a boxplot, or a beeswarm of a sample of hosts) would cut each summary by about 96%.
+
+### Reproducibility
+
+- **What makes a run repeatable.** A run is fully set by the code version, `input.csv`, the seed index and the scenario number. Record the git commit with every batch of results.
+- **Code changes alter results.** Any change to the order of random draws changes every later generation, even with the same seed. Don't mix results from different code versions in one analysis. See [Changes that affect results](#changes-that-affect-results).
+- **Changing the run length.** When `genotoxic = 0`, lowering the generation count in a copy of `input.csv` reproduces the same early generations, which is a quick way to test a change. With genotoxic events this doesn't hold: their timing is spread over the run length.
+
+### Debugging a run
+
+- **Use a sandbox.** Copy `src/` to a scratch folder, symlink `raw/`, and give it its own `data/` holding only symlinks to the GFF and `gFitness.csv`. Then nothing in the real `data/` gets overwritten.
+- **Save the state on a warning or error.** Wrap the run so it saves everything at the first problem, then load that file and inspect the objects:
+
+  ```r
+  # wrap.r: Rscript wrap.r <the five simulate.r arguments>
+  withCallingHandlers(source("simulate.r"),
+    warning = function(w){ save.image("state_at_warning.rda"); message("gEn ", gEn, ": ", conditionMessage(w)) },
+    error   = function(e){ save.image("state_at_error.rda");   message("gEn ", gEn, ": ", conditionMessage(e)) })
+  ```
+
+- **Built-in check.** `simulate.r` stops with `Transposon-free chromosome remains reproducible without recombination` if, with `recom = 0` and `homologousAutoRecom = 0`, a chromosome copy without transposons still has fitness above 0. Under those settings that can't happen legitimately.
+
+### Testing
+
+`src/test_simulation.r` runs unit, input-data and end-to-end tests in a throwaway copy of the project. GitHub Actions runs it on every push and pull request to `main` (`.github/workflows/test-simulation.yml`).
+
+```bash
+cd src
+Rscript test_simulation.r
+```
+
+Set `TPN_SKIP_INTEGRATION=true` to skip the end-to-end simulation runs.
+
+### Credentials
+
+Don't put access tokens in the git remote URL (`https://user:token@github.com/...`). Anyone who can read `.git/config` or `git remote -v` output can then use them. Use a credential helper (for example `gh auth setup-git`) or SSH instead.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `src/simulate.r` | The model (one run per call) |
+| `src/func.r` | Model functions: input parsing, genome table, transposon notation, relocation, overlap checks, recombination hotspots |
+| `src/sim_summary.r`, `src/func_analysis.r` | Per-run plots and summaries |
+| `src/setScenario.r` | Builds the transposon and host templates, `scenario.csv` and `data/rerun.csv` |
+| `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
+| `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
+| `src/test_simulation.r` | Test suite |
+| `src_ind/` | Analyses across runs and individuals |
+| `src_pfam/` | Transposase protein family analyses |
+| `OOP_transposon_model.Rmd` | Model description notebook |
+| `Dockerfile`, `env.yaml` | Container and conda environment |
+
+## Changes that affect results
+
+Results made with code before these commits differ from current results for the same seed and scenario:
+
+| Commit | Change | Affected runs |
+|---|---|---|
+| `725fc14` | The unrepaired-break penalty now reads the chromosome copy correctly; before, only breaks on both haploid copies were penalised | All runs with jumps and `homologousAutoRecom < 1` |
+| `60a9abc` | A donor segment recombined into both recipient copies now gives its transposons to both; before, one copy lost them (R warning *number of items to replace is not a multiple of replacement length*) | `recom > 0` |
+| `1f94976` | Intergenic regions are exchanged only between genes of the same block | `recom > 0`, mainly diploid |
+| `7c7923e` | One donor per block, including blocks that wrap past the last gene; the intergenic region across the origin is exchanged with them | `recom > 0` (one donor per block: haploid only) |
+| `1c412f4` | Plots every 5 generations instead of every generation (no change to the simulated dynamics) | Runtime only |
