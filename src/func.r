@@ -236,3 +236,10 @@ gRc.prob = function(rGs, g.hotspot = geneIn$gene){
   g.hotspot = rbind(g.0, g.1)
   return(g.hotspot[which(g.hotspot$contiguous>0),c("locus_tag", "contiguous")])
 }
+
+##### Save intermediate simulation records #####
+tpnSave = function(fNam, en = parent.frame()){ # records so far, with sim.df as it was at the latest snapshot (sim.df.snap)
+  x = mget(c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.Fitness"), envir = en)
+  x$sim.df = get("sim.df.snap", envir = en)
+  save(list = names(x), envir = list2env(x), file = fNam, compress = "xz")
+}

@@ -67,6 +67,7 @@ rm(ini.tPn)
 
 ##### Wright-Fisher / Neutral model run #####
 gEn = 0; t.ori = Sys.time()
+tpnFile = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda") # intermediate result, written by tpnSave() (func.r)
 repeat{
   eTa(t.ori, gEn + 1, gEn.max + 1, paste("run simulation",argv[3],"-",argv[5]))
   # Population dynamics snapshot
@@ -75,9 +76,9 @@ repeat{
   rec.offspring[gEn + 1,] = sim.df$familyTree
   rec.gRecom[gEn + 1,] = sim.df$hARecomRate
   rec.tpnCount[gEn + 1,] = lengths(strsplit(sim.df$transposon, ";"))
-  save(hOst, rec.host, rec.transposon, rec.offspring, rec.gRecom, rec.tpnCount, rec.Fitness, sim.df, file = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda"), compress = "xz")
+  sim.df.snap = sim.df
   cat(" Analyzing;")
-  gEn = gEn + 1; if(gEn > 1 & gEn %% plotEvery == 0){source("sim_summary.r")}
+  gEn = gEn + 1; if(gEn %% plotEvery == 0){ tpnSave(tpnFile); if(gEn > 1){source("sim_summary.r")} } # save and plot on the same schedule
 
   if(gEn > gEn.max){ break } # simulation done
 
@@ -393,7 +394,7 @@ repeat{
   if(any(is.na(sim.df$transposon))){sim.df$transposon[is.na(sim.df$transposon)] = ""}
   sim.df$transposon = apply(sim.df, 1, FUN = function(x){return(tPn.x(x[3]))})
 }
-if(gEn > 1 & gEn %% plotEvery != 0){source("sim_summary.r")} # final summary when the run ends between plotting generations
+if(gEn %% plotEvery != 0){ tpnSave(tpnFile); if(gEn > 1){source("sim_summary.r")} } # final save and summary when the run ends between plotting generations
 
 cat(date(),": printing warnings",argv[3],"-",argv[5],"\n")
 print(warnings())

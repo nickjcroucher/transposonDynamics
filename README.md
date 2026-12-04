@@ -98,7 +98,7 @@ flowchart TD
     XT --> X
 ```
 
-1. **Record.** Every generation is saved to `tPn--<seed>_<scenario>.rda`. Every `plotEvery` generations, and once at the end, `sim_summary.r` updates the plots.
+1. **Record.** Every generation is added to the in-memory records. Every `plotEvery` generations, and once at the end, the records are saved to `tPn--<seed>_<scenario>.rda` and `sim_summary.r` updates the plots.
 2. **Reproduction (Wright–Fisher).**
    - Each chromosome copy's fitness is the product, over its transposons, of the fitness of the gene each one sits in (1 for an intergenic site), minus size × `transposonEffect`, with a floor of 0.
    - A copy with an unrepaired break from the last generation gets fitness 0. So does the whole host if both haploid sister copies were broken.
@@ -190,7 +190,7 @@ All outputs go to `data/`, named after the seed index and scenario number:
 
 | File | Content |
 |---|---|
-| `tPn--<seed>_<scenario>.rda` | Per-generation records, saved every generation: `rec.transposon` (transposon strings per host), `rec.offspring` (parent rows), `rec.host` (recombined genes as `gene index!donor host!donor copy`), `rec.tpnCount`, `rec.gRecom`, `rec.Fitness`, plus the final `sim.df` and genome templates `hOst` |
+| `tPn--<seed>_<scenario>.rda` | Records of every generation so far, saved every `plotEvery` generations and at the end: `rec.transposon` (transposon strings per host), `rec.offspring` (parent rows), `rec.host` (recombined genes as `gene index!donor host!donor copy`), `rec.tpnCount`, `rec.gRecom`, `rec.Fitness`, plus the final `sim.df` and genome templates `hOst` |
 | `ana--<seed>-<scenario>.pdf` | Plots: genealogy, fitness and copy-number distributions, transposon age, and the fitness and recombination genes hit |
 | `ana--<seed>_<scenario>.rda` | The data behind those plots |
 
@@ -205,9 +205,16 @@ The console log ends with `simulation completed`, preceded by `Transposons elimi
 - **Keep `data/` out of git.** It is already ignored. Results, GFF and fitness files belong there, not in commits.
 - **Check the end of every log.** A finished run prints `print(warnings())`. Treat any warning from `simulate.r` as a bug to investigate, not noise. Several real model errors first showed up only as R warnings.
 
-### Plotting interval and runtime
+### Plotting and saving interval, and runtime
 
-`sim_summary.r` re-plots every generation so far, so each call costs about 1.3 s × the generation number. Most of that is the fitness beeswarm (2 × population points per generation). `simulate.r` therefore runs it every `plotEvery` generations (default 5) and once more when the run ends. Intermediate plots are then at most `plotEvery - 1` generations old.
+Both intermediate outputs get more expensive as a run goes on:
+
+- **Plots.** `sim_summary.r` re-plots every generation so far, so each call costs about 1.3 s × the generation number. Most of that is the fitness beeswarm (2 × population points per generation).
+- **Saved records.** Each save re-compresses every generation recorded so far with xz. In a recombination run with thousands of transposons, one save took about 60 s at generation 49.
+
+`simulate.r` therefore does both every `plotEvery` generations (default 5) and once more when the run ends. Intermediate plots and records are then at most `plotEvery - 1` generations old.
+
+A save writes over the previous file in place, so reading `tPn--*.rda` while a save is in progress gives a truncated file (R reports an `lzma decoding` error). Copy the file between saves, or read it again a minute later.
 
 Estimated runtime for 200 generations with 1,000 hosts:
 
@@ -217,7 +224,9 @@ Estimated runtime for 200 generations with 1,000 hosts:
 | `recom = 0.1`, haploid | ~10.4 h | ~4.5 h |
 | `recom = 0.1`, diploid | ~9.8 h | ~3.9 h |
 
-Raise `plotEvery` for large batches where intermediate plots don't matter. Replacing the fitness beeswarm with a cheaper plot (a boxplot, or a beeswarm of a sample of hosts) would cut each summary by about 96%.
+These estimates were made while records were still saved every generation. Saving on the `plotEvery` schedule shortens runs further, most of all for recombination scenarios, where saving made up most of each generation's non-plotting time.
+
+Raise `plotEvery` for large batches where intermediate results don't matter. Replacing the fitness beeswarm with a cheaper plot (a boxplot, or a beeswarm of a sample of hosts) would cut each summary by about 96%.
 
 ### Reproducibility
 
