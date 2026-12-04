@@ -333,7 +333,7 @@ repeat{
 
   ## 6.2 Get transposons in genes / intergenic regions recombine
   rGSel$gLoc = match(rGSel$locus_tag, geneIn$gene$locus_tag)
-  rGSel$same = c(FALSE, rGSel$src[-nrow(rGSel)] == rGSel$src[-1])
+  rGSel$same = c(FALSE, rGSel$paste[-nrow(rGSel)] == rGSel$paste[-1]) # same recombination block (contiguous;host), so the intergenic region between adjacent genes is exchanged
   rGSel$ghost = paste0(ifelse(rGSel$same, paste0("i",rGSel$locus_tag,";"), ""),paste0("g",rGSel$locus_tag))
   rGSel$shost = paste0(ifelse(rGSel$same, paste0("i",rGSel$donor,";"), ""),paste0("g",rGSel$donor))
 
