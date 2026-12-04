@@ -10,6 +10,7 @@
 argv=(commandArgs(T))
 if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv", "523031")}
 eLim = 1 # tag for transposon survival
+plotEvery = 5 # run sim_summary.r every n generations (plus once when the simulation ends)
 
 ##### env set #####
 cat(date(),": set environment",argv[3],"-",argv[5],"\n")
@@ -76,7 +77,7 @@ repeat{
   rec.tpnCount[gEn + 1,] = lengths(strsplit(sim.df$transposon, ";"))
   save(hOst, rec.host, rec.transposon, rec.offspring, rec.gRecom, rec.tpnCount, rec.Fitness, sim.df, file = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda"), compress = "xz")
   cat(" Analyzing;")
-  gEn = gEn + 1; if(gEn > 1){source("sim_summary.r")}
+  gEn = gEn + 1; if(gEn > 1 & gEn %% plotEvery == 0){source("sim_summary.r")}
 
   if(gEn > gEn.max){ break } # simulation done
 
@@ -392,6 +393,7 @@ repeat{
   if(any(is.na(sim.df$transposon))){sim.df$transposon[is.na(sim.df$transposon)] = ""}
   sim.df$transposon = apply(sim.df, 1, FUN = function(x){return(tPn.x(x[3]))})
 }
+if(gEn > 1 & gEn %% plotEvery != 0){source("sim_summary.r")} # final summary when the run ends between plotting generations
 
 cat(date(),": printing warnings",argv[3],"-",argv[5],"\n")
 print(warnings())
