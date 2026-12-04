@@ -8,7 +8,7 @@
 # date: 20260623, 20261006
 
 argv=(commandArgs(T))
-if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "1", "../raw/scenario.csv", "186625")}
+if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv", "523031")}
 eLim = 1 # tag for transposon survival
 
 ##### env set #####
@@ -365,19 +365,13 @@ repeat{
   };rm(i)
   i1 = read.table(text = unlist(strsplit(i1, ";")), sep = "!")
   i1$paste = paste(i1[,3], i1[,4], sep = "!")
-  sDF.rp = s0.final[0,1:3]
-  for(i in unique(i1[,1])){
-    i3 = which(i0 %in% i1[which(i1[,1] == i),5])
-    if(length(i3) > 0){
-      i3 = s0.final[i3,]
-      for(i4 in seq_len(nrow(i3))){
-        i3$tpn[i4] = paste0(substr(i3$tpn[i4],1,1), unique(i1[which(i1[,1]==i & i1[,3]==i3$host[i4] & i1[,4]==i3$gene[i4]),2]), substr(i3$tpn[i4],3,nchar(i3$tpn[i4])))
-      };rm(i4)
-      i3$host = i
-      sDF.rp = rbind(sDF.rp, i3[,1:3])
-      }
-  };rm(i,i3)
-  rm(i0,i1,i2)
+  ## one row per (recipient host, recipient chromosome, donor transposon): a donor segment recombined into both recipient chromosome copies is inherited by both
+  i3 = merge(unique(i1[, c(1, 2, 5)]), data.frame(paste = i0, r = seq_along(i0)), by = "paste")
+  i3 = i3[order(match(i3$V1, unique(i1[,1])), i3$r, i3$V2),] # keep recipient-then-donor-row order
+  sDF.rp = s0.final[i3$r, 1:3]
+  sDF.rp$tpn = paste0(substr(sDF.rp$tpn,1,1), i3$V2, substring(sDF.rp$tpn,3))
+  sDF.rp$host = i3$V1
+  rm(i0,i1,i2,i3)
   s0.final = rbind(s0.final[!(seq_len(nrow(s0.final)) %in% sDF.rm),1:3], sDF.rp); rm(sDF.rm, sDF.rp)
   if(nrow(s0.final)<1){ eLim = -1; break }
 
