@@ -318,15 +318,16 @@ repeat{
   if(host.0$cell=="diploid"){ # gene recombine with its own
     rGSel$src = rGSel$host; rGSel$chromosome = (as.numeric(substr(rGSel$locus_tag, 1, 1)) + 1) %% 2
   }else{ # gene recombine with other host cells
-    x0 = rle(rGSel$paste)
-    rGSel$src = rep(sample(seq_len(hPop), length(x0$lengths), replace = TRUE), x0$lengths)
-    while(any(rGSel$host==rGSel$src)){ ## Get host cell excluding oneself
-      x1 = which(rGSel$host==rGSel$src)
-      x2 = rle(rGSel$paste[x1])
-      rGSel$src[x1] = rep(sample(seq_len(hPop), length(x2$lengths), replace = TRUE), x2$lengths)
-      rm(x1,x2)
+    x0 = unique(rGSel[, c("paste", "host")]) # one donor per block, incl. blocks wrapping past the last gene (they appear as two separate runs of rows)
+    x0$src = sample(seq_len(hPop), nrow(x0), replace = TRUE)
+    while(any(x0$host==x0$src)){ ## Get host cell excluding oneself
+      x1 = which(x0$host==x0$src)
+      x0$src[x1] = sample(seq_len(hPop), length(x1), replace = TRUE)
+      rm(x1)
     }
-    rGSel$chromosome = rep(sample(0:1, length(x0$lengths), replace = TRUE), x0$lengths)
+    x0$chromosome = sample(0:1, nrow(x0), replace = TRUE)
+    rGSel$src = x0$src[match(rGSel$paste, x0$paste)]
+    rGSel$chromosome = x0$chromosome[match(rGSel$paste, x0$paste)]
     rm(x0)
   }
   rGSel$donor = paste0(rGSel$chromosome, substring(rGSel$locus_tag, 2))
@@ -334,6 +335,9 @@ repeat{
   ## 6.2 Get transposons in genes / intergenic regions recombine
   rGSel$gLoc = match(rGSel$locus_tag, geneIn$gene$locus_tag)
   rGSel$same = c(FALSE, rGSel$paste[-nrow(rGSel)] == rGSel$paste[-1]) # same recombination block (contiguous;host), so the intergenic region between adjacent genes is exchanged
+  x0 = rGSel$gLoc - ifelse(rGSel$gLoc > geneIn$numGene, geneIn$numGene, 0) # gene index within its chromosome
+  x0 = x0 == 1 & rGSel$paste %in% rGSel$paste[x0 == geneIn$numGene] # first gene of a block that wraps past the last gene: the origin-spanning intergenic region is inside the block
+  rGSel$same[x0] = TRUE; rm(x0)
   rGSel$ghost = paste0(ifelse(rGSel$same, paste0("i",rGSel$locus_tag,";"), ""),paste0("g",rGSel$locus_tag))
   rGSel$shost = paste0(ifelse(rGSel$same, paste0("i",rGSel$donor,";"), ""),paste0("g",rGSel$donor))
 
