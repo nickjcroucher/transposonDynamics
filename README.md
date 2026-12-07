@@ -246,6 +246,8 @@ Which runs count:
 - **Host population eliminated at gen N:** generations N to the end are NA and are left out of the means.
 - **Transposons eliminated at gen N:** generations N to the end have 0 transposons in every host.
 - **Logged more than once:** the newest log wins.
+- **Matching logs to runs:** logs are matched by content, not by file name. Every file under `logs` (subfolders included) is searched for the `simulation completed <replicate> - <scenario>` line that `simulate.r` prints at the end of each run. So farm `.o` files, local `.txt` logs and renamed files all work.
+- **Old logs:** logs left over from an earlier batch with the same replicate and scenario numbers but different settings can be matched too. A log whose ending doesn't fit the `ana` file is rejected, but one that happens to fit is used. Before re-running scenarios with new settings, move the old logs out of `work/`, or point `logs=` at a folder holding only this batch's logs: `Rscript ana_contour.r logs=../work/batch2`.
 
 **Runtime:** a full batch (6,480 runs × 201 generations) should take about 5–10 minutes on 4 cores, plus queue wait. Reading the `ana` files takes most of that (roughly 0.02–0.1 s each, depending on file-system load), and searching the logs most of the rest. The script needs the R packages `plotly`, `jsonlite` and `lattice`, and stops with an install hint if one is missing.
 
