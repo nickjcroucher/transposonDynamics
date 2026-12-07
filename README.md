@@ -8,6 +8,7 @@ The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene f
 - [How the model works](#how-the-model-works)
 - [Inputs](#inputs)
 - [Outputs](#outputs)
+- [Batch analysis: contour maps](#batch-analysis-contour-maps)
 - [Best practice](#best-practice)
 - [Repository layout](#repository-layout)
 - [Changes that affect results](#changes-that-affect-results)
@@ -196,6 +197,58 @@ All outputs go to `data/`, named after the seed index and scenario number:
 
 The console log ends with `simulation completed`, preceded by `Transposons eliminated: gen N` or `Host population eliminated: gen N` if the run stopped early.
 
+## Batch analysis: contour maps
+
+`src_ind/ana_contour.r` summarises every run listed in `data/rerun.csv` as contour maps. There is one panel per gene recombination rate, with transposon jump rate on x and copy rate on y:
+
+- **Colour:** share of hosts with no transposons.
+- **Contour lines:** total transposon count, on a log10(total + 1) scale by default.
+
+Both are means over finished replicates. It can run while the batch is still going.
+
+On farm22 (normal queue, 4 cores, 4 GB), from `src_ind/`:
+
+```bash
+bsub < ana_contour.sh
+```
+
+Or directly, with optional `key=value` settings:
+
+```bash
+cd src_ind
+Rscript ana_contour.r step=10 cores=4
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `data` | `../data` | Folder with the `ana--<rep>_<scenario>.rda` files |
+| `rerun` | `<data>/rerun.csv` | Runs in the batch |
+| `raw` | `../raw` | `scenario.csv` and the transposon and host templates |
+| `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
+| `out` | `../res` | Output folder |
+| `step` | `5` | Generation step of the slider in the interactive plot |
+| `logTotal` | `TRUE` | Contour lines on log10(total + 1); `FALSE` for the raw total |
+| `cores` | `$LSB_DJOB_NUMPROC`, else 1 | Parallel workers for reading files |
+
+Outputs, in `res/`:
+
+| File | Content |
+|---|---|
+| `ana_contour--<date>.html` | Interactive plot, about 5 MB. plotly.js is embedded, so it opens offline in any browser and can be sent by email or Slack. A drop-down chooses the other parameters that vary across the batch (such as `homologousAutoRecom`), and a slider chooses the generation. Hover a cell for its values and replicate counts. |
+| `ana_contour--<date>.pdf` | Static lattice version: last generation, one page per parameter group |
+| `ana_contour--<date>_cells.csv` | Every plotted value |
+| `ana_contour--<date>_runs.csv` | Every run's status, and why each skipped run was skipped |
+
+Which runs count:
+
+- **How a run ended** comes from its farm log, because the `ana` file doesn't record it. A run counts only if it finished: its log has a `simulation completed` line and its `ana` file holds every generation up to that point. A run whose file holds every generation counts even without a log.
+- **Skipped runs:** unfinished, missing or unreadable (half-written) files, and runs whose log disagrees with their file. LSF usually writes a job's `.o` log only when the job ends, so runs still on the farm are skipped. An eliminated run whose log was deleted is skipped too.
+- **Host population eliminated at gen N:** generations N to the end are NA and are left out of the means.
+- **Transposons eliminated at gen N:** generations N to the end have 0 transposons in every host.
+- **Logged more than once:** the newest log wins.
+
+**Runtime:** a full batch (6,480 runs × 201 generations) should take about 5–10 minutes on 4 cores, plus queue wait. Reading the `ana` files takes most of that (roughly 0.02–0.1 s each, depending on file-system load), and searching the logs most of the rest. The script needs the R packages `plotly`, `jsonlite` and `lattice`, and stops with an install hint if one is missing.
+
 ## Best practice
 
 ### Running
@@ -274,7 +327,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | Analyses across runs and individuals |
+| `src_ind/` | Analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps) |
 | `src_pfam/` | Transposase protein family analyses |
 | `OOP_transposon_model.Rmd` | Model description notebook |
 | `Dockerfile`, `env.yaml` | Container and conda environment |
