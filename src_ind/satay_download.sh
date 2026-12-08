@@ -5,6 +5,7 @@
 #       laid out as a TraDIS2counts project folder (https://github.com/ph-u/TraDIS2counts)
 # in: bash src_ind/satay_download.sh               (prepare, then submit one LSF job per run + a check job)
 #     bash satay_download.sh prepare | run <i> | finish   (single steps; 'run' without <i> uses $LSB_JOBINDEX)
+#     LSF: cd src_ind && bsub < satay_download.sh   (runs prepare on the node, then submits the array)
 # out: ../satay/ (see "Layout" below); LSF logs in ../satay/logs/
 # arg: 0-2
 # date: 20261208
@@ -49,11 +50,22 @@
 #   PROXY     web proxy; "none" for no proxy   http://wwwcache.sanger.ac.uk:3128 when bsub exists
 # ------------------------------------------------------------------------------
 
+# BSUB -G ph17g
+# BSUB -o ../work/pj02-%J-%I.o
+# BSUB -e ../work/pj02-%J-%I.e
+# BSUB -q normal
+# BSUB -M 8000
+# BSUB -R "select[mem>8000] rusage[mem=8000] span[hosts=1]"
+# BSUB -J "euk_download"
+
 set -euo pipefail
 
 STUDIES=${STUDIES:-"PRJEB14804 PRJEB35463"}
 RUNS=${RUNS:-}
-SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+# "bsub < satay_download.sh" runs a spooled copy in ~/.lsbatch, so fall back to the submit folder
+src="${BASH_SOURCE[0]}"
+[[ "$(basename "${src}")" != satay_download.sh && -n "${LS_SUBCWD:-}" ]] && src="${LS_SUBCWD}/satay_download.sh"
+SELF="$(cd "$(dirname "${src}")" && pwd)/satay_download.sh"
 SATAY_DIR=${SATAY_DIR:-$(cd "$(dirname "${SELF}")/.." && pwd)/satay}
 TAG=${TAG-GATTCATCAG}
 STRAIN=${STRAIN:-S288C}

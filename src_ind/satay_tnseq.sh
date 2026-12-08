@@ -5,6 +5,7 @@
 #       (format of data/tnseq.csv) and one matching single-region GFF per sample
 # in: bash src_ind/satay_tnseq.sh [key=value ...]
 #     e.g. bash satay_tnseq.sh annot=bakta metric=reads
+#     LSF: cd src_ind && bsub < satay_tnseq.sh   (defaults only; for key=value use: bsub ... bash satay_tnseq.sh k=v)
 # out: <out>/SATAY_<sample>_<ref>.csv (locus_tag,count) and <out>/SATAY_<sample>_<ref>.gff;
 #      <satay>/tnseq_index_<annot>.tsv lists every pair with its raw/input.csv line
 # arg: 0-9 (key=value)
@@ -47,9 +48,20 @@
 #   because func.r gIn() would shrink the outer gene to length 0 or less.
 # ------------------------------------------------------------------------------
 
+# BSUB -G ph17g
+# BSUB -o ../work/pj02-%J-%I.o
+# BSUB -e ../work/pj02-%J-%I.e
+# BSUB -q normal
+# BSUB -M 8000
+# BSUB -R "select[mem>8000] rusage[mem=8000] span[hosts=1]"
+# BSUB -J "euk_tnseq"
+
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# "bsub < satay_tnseq.sh" runs a spooled copy in ~/.lsbatch, so fall back to the submit folder
+src="${BASH_SOURCE[0]}"
+[[ "$(basename "${src}")" != satay_tnseq.sh && -n "${LS_SUBCWD:-}" ]] && src="${LS_SUBCWD}/satay_tnseq.sh"
+here="$(cd "$(dirname "${src}")" && pwd)"
 satay="${here}/../satay"; out="${here}/../data"
 annot=sgd; metric=ins; trim5=0; trim3=0.1; mito=no; pooled=no; strain=S288C
 types='gene|pseudogene|blocked_reading_frame|transposable_element_gene|(nc|sno|sn|r|t|telomerase_)RNA_gene'
