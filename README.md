@@ -199,12 +199,25 @@ The console log ends with `simulation completed`, preceded by `Transposons elimi
 
 ## Batch analysis: contour maps
 
-`src_ind/ana_contour.r` summarises every run listed in `data/rerun.csv` as contour maps. There is one panel per gene recombination rate, with transposon jump rate on x and copy rate on y:
+`src_ind/ana_contour.r` maps the outcome of every run listed in `data/rerun.csv` over all 13 parameters of the transposon and host templates: `size`, `jumpRate`, `jumpH1`, `copyRate`, `copyH1`, `copyDir`, `recom`, `recomH1`, `cell`, `homologousAutoRecom`, `hAReomH1`, `transposonEffect` and `genotoxic`. Values are means over finished replicates, and it can run while the batch is still going.
 
-- **Colour:** share of hosts with no transposons.
-- **Contour lines:** total transposon count, on a log10(total + 1) scale by default.
+The interactive page has three drop-down lists above the plot:
 
-Both are means over finished replicates. It can run while the batch is still going.
+- **x** and **y:** the parameters on the horizontal and vertical axes.
+- **z:** an optional third parameter. Leave it at "none (2D)" for a flat map, or pick a parameter for a 3D plot.
+- **Every other parameter is held fixed** at the value set by its own control below the plot: a slider for numeric parameters, a drop-down list for categorical ones. The controls for the axis parameters are greyed out, and so are those for parameters with only one value in the batch.
+- **A generation slider** chooses the time point.
+
+What the plot shows:
+
+| View | Colour | Total transposon count |
+|---|---|---|
+| 2D (z = none) | Heatmap of the share of hosts with no transposons | Contour lines |
+| 3D (z chosen) | Marker colour: share of hosts with no transposons | Marker size, and grey isosurfaces (3D contour lines) that a "surfaces" box switches off |
+
+The total is shown on a log10(total + 1) scale by default. Numeric parameters that span several orders of magnitude, such as the rates, get a log axis with 0 one step below the smallest positive value. A parameter can sit on one axis only: choosing one that's already on another axis swaps the two.
+
+Plotly can't draw a 3D surface through missing points. So when some x-y-z combinations have no finished runs yet, they're filled with the mean of their neighbours for the surfaces only, and the page says how many. The markers and hover values always show the real data.
 
 On farm22 (normal queue, 4 cores, 4 GB), from `src_ind/`:
 
@@ -226,17 +239,17 @@ Rscript ana_contour.r step=10 cores=4
 | `raw` | `../raw` | `scenario.csv` and the transposon and host templates |
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
 | `out` | `../res` | Output folder |
-| `step` | `5` | Generation step of the slider in the interactive plot |
-| `logTotal` | `TRUE` | Contour lines on log10(total + 1); `FALSE` for the raw total |
+| `step` | `5` | Generation step of the generation slider in the interactive plot |
+| `logTotal` | `TRUE` | Show the total on log10(total + 1); `FALSE` for the raw total |
 | `cores` | `$LSB_DJOB_NUMPROC`, else 1 | Parallel workers for reading files |
 
 Outputs, in `res/`:
 
 | File | Content |
 |---|---|
-| `ana_contour--<date>.html` | Interactive plot, about 5 MB. plotly.js is embedded, so it opens offline in any browser and can be sent by email or Slack. A drop-down chooses the other parameters that vary across the batch (such as `homologousAutoRecom`), and a slider chooses the generation. Hover a cell for its values and replicate counts. |
-| `ana_contour--<date>.pdf` | Static lattice version: last generation, one page per parameter group |
-| `ana_contour--<date>_cells.csv` | Every plotted value |
+| `ana_contour--<date>.html` | The interactive plot described above, about 5 MB. plotly.js is embedded, so it opens offline in any browser and can be sent by email or Slack. Hover a cell or marker for its values and replicate counts. The camera button saves the current view as a PNG, with the generation and fixed parameters in its title. |
+| `ana_contour--<date>.pdf` | Static lattice version: jump rate × copy rate, one panel per recombination rate, last generation, one page per combination of the other varying parameters |
+| `ana_contour--<date>_cells.csv` | Every plotted value, with all 13 parameters per row |
 | `ana_contour--<date>_runs.csv` | Every run's status, and why each skipped run was skipped |
 
 Which runs count:
