@@ -9,6 +9,7 @@ The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene f
 - [Inputs](#inputs)
 - [Outputs](#outputs)
 - [Batch analysis: contour maps](#batch-analysis-contour-maps)
+- [Yeast Tn-seq data (SATAY)](#yeast-tn-seq-data-satay)
 - [Best practice](#best-practice)
 - [Repository layout](#repository-layout)
 - [Changes that affect results](#changes-that-affect-results)
@@ -264,6 +265,88 @@ Which runs count:
 
 **Runtime:** a full batch (6,480 runs × 201 generations) should take about 5–10 minutes on 4 cores, plus queue wait. Reading the `ana` files takes most of that (roughly 0.02–0.1 s each, depending on file-system load), and searching the logs most of the rest. The script needs the R packages `plotly`, `jsonlite` and `lattice`, and stops with an install hint if one is missing.
 
+## Yeast Tn-seq data (SATAY)
+
+To test the model on a eukaryote, `src_ind/` has two scripts for the SATAY *Saccharomyces cerevisiae* transposon libraries (Kornmann lab).
+
+### Where the data are
+
+| Source | Content | Used by |
+|---|---|---|
+| ENA `PRJEB14804` (ERP016475, ArrayExpress E-MTAB-4885) | Raw reads of Michel et al. 2017 ([eLife 6:e23570](https://doi.org/10.7554/eLife.23570)): 7 samples, 7 MiSeq runs, 8.8 GB | `satay_download.sh` |
+| ENA `PRJEB35463` (ERP118510, "SATAY2.0") | Raw reads behind Michel et al. 2019 ([bioRxiv 866483](https://doi.org/10.1101/866483)): 14 samples, 28 runs, 10.3 GB | `satay_download.sh` |
+| SGD `published_datasets/Michel_2017_PMID_28481201/` | Processed bigWig tracks of the 2017 paper (25 MB) | kept in `satay/sgd/` for cross-checks |
+| SGD `sequence/S288C_reference/` | S288C reference genome (FASTA + GFF) | `satay_download.sh` |
+
+Both ENA studies are mirrored in NCBI SRA. The Methods chapter ([doi:10.1007/978-1-0716-2257-5_20](https://doi.org/10.1007/978-1-0716-2257-5_20)) is a protocol with no data of its own. More SATAY studies are in ENA (search "SATAY"); add them with `STUDIES=`.
+
+### 1. Download (`satay_download.sh`)
+
+On farm22, from the project folder:
+
+```bash
+bash src_ind/satay_download.sh
+```
+
+It builds `satay/` (next to `src/`) as a [TraDIS2counts](https://github.com/ph-u/TraDIS2counts) project folder, then submits one `normal`-queue job per ENA run (at most 8 at once) and a check job that runs when they have all ended. Each run takes well under an hour. Running it again skips runs that are already done.
+
+| Path | Content |
+|---|---|
+| `satay/reads/<sample>/<sample>_L<n>_R1.fastq.gz` | One folder per sample; each ENA run of the sample is one lane |
+| `satay/assemblies/S288C.fasta` | S288C reference; contigs renamed `chrI`…`chrXVI`, `chrmt`, as in the SGD GFF |
+| `satay/data/metadata.tsv` | TraDIS2counts sample sheet (strain `S288C`, group = study) |
+| `satay/src/` | The TraDIS2counts pipeline, copied from GitHub |
+| `satay/reference/` | SGD GFF (`S288C.gff`) and release (`release.txt`, e.g. `R64-5-1`) |
+| `satay/manifest.tsv`, `satay/download_summary.tsv` | Every run with its sample, lane, URL, md5 and read count |
+
+Things to know:
+
+- **Tag.** SATAY reads start in yeast DNA next to the transposon end; they have no tag. TraDIS2counts keeps only reads that start with its tag (`GATTCATCAG`). So the script adds that tag, with top quality scores, to the start of every read, and the pipeline cuts it off again before mapping. Set `TAG=` (empty) to keep reads unchanged.
+- **Checks.** Each file is checked against its ENA md5, and the number of reads written must equal the ENA read count.
+- **Reference.** All samples, including the W303 ones, are mapped to S288C.
+- **Settings** are environment variables (`STUDIES`, `RUNS`, `SATAY_DIR`, `TAG`, `KEEP_RAW`, `QUEUE`, `MAX_JOBS`, ...); see the script header.
+
+Then run the pipeline. Pooling all samples of the strain would mix unrelated conditions, so turn it off:
+
+```bash
+cd satay/src
+NF_EXTRA_ARGS="--pool_by_strain false" bsub < sangerHPC_TraDIS2counts.sh
+```
+
+### 2. Model inputs (`satay_tnseq.sh`)
+
+When the pipeline has finished:
+
+```bash
+bash src_ind/satay_tnseq.sh                 # SGD genes, unique insertion sites per gene
+bash src_ind/satay_tnseq.sh metric=reads    # reads instead of insertion sites
+bash src_ind/satay_tnseq.sh annot=bakta     # the pipeline's own Bakta genes and gene counts
+```
+
+For each sample it writes a pair of files to `data/` that share one stem, `SATAY_<sample>_<ref>`:
+
+- `data/<stem>.csv`: `locus_tag,count`, the format of `data/tnseq.csv`
+- `data/<stem>.gff`: the matching GFF
+
+`satay/tnseq_index_<annot>.tsv` lists every stem with its gene and count totals. To use a sample, put its stem on the `ref genome` line of `raw/input.csv` and make the fitness table from it:
+
+```text
+ref genome,SATAY_Michel2017-WildType1_R64-5-1,SATAY Michel2017-WildType1 (sgd; ins)
+```
+
+```bash
+cd src
+Rscript gFitness.r ../raw/input.csv ../data/SATAY_Michel2017-WildType1_R64-5-1.csv
+```
+
+How the GFF is made:
+
+- **Genes** are SGD genes, named by systematic name (for example `YAL001C`). Kept types: ORFs, pseudogenes, blocked reading frames, Ty genes and RNA genes. Change them with `types=`.
+- **Counting (`annot=sgd`).** Insertions are counted from the pipeline's per-site tables. The last 10% of each gene is ignored, as in the pipeline (`trim5=`, `trim3=`).
+- **One genome.** The model reads one circular genome. So the 16 nuclear chromosomes are joined end to end into one region named `S288C`, and gene positions are shifted to match. Each gene keeps its own chromosome and position in the `chrom`, `chrom_start` and `chrom_end` attributes. The mitochondrial genome is left out (`mito=yes` keeps it).
+- **Nested genes are left out.** A gene that lies wholly inside another (for example Ty1 TYA inside TYA-TYB, or a dubious ORF inside a verified one) would make `gIn()` shrink the outer gene to length 0. That breaks `gFitness.r`. About 550 such SGD features are dropped and listed in `satay/tnseq_nested_dropped_<annot>.tsv`. Insertions in them still count for the outer gene.
+- **Bakta (`annot=bakta`).** Bakta is a bacterial annotator, so its gene models for yeast are only approximate, and the locus tags are Bakta's (`S288C_00010`, ...).
+
 ## Best practice
 
 ### Running
@@ -342,7 +425,8 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | Analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps) |
+| `src_ind/` | Analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` (SATAY yeast data) |
+| `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |
 | `src_pfam/` | Transposase protein family analyses |
 | `OOP_transposon_model.Rmd` | Model description notebook |
 | `Dockerfile`, `env.yaml` | Container and conda environment |
