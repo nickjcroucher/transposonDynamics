@@ -70,3 +70,28 @@ get_mode <- function(v) {
   uK = tabulate(match(v, uniqv))
   return(c(uniqv[which.max(uK)], max(uK)))
 }
+
+##### f: Spline per genotype over generations, shaded by binned share #####
+# val: gEn x (2*hPop) values per chromosome copy (columns as in rec.Fitness); gTyp: same-shape founder genotype IDs traced through rec.offspring
+# Generations where a genotype has no carrier score 0, so every spline spans the x-axis and drops to 0 on extinction.
+# Smoothness by GCV (ggplot default REML fails when a genotype has zero variance, e.g. constant transposon count).
+# Shading: per generation and genotype, share of that genotype's carriers in each of nBin value bins (carriers only), alpha 0.1-0.5.
+gSpline = function(val, gTyp, ylab, title, xmax = gEn.max, col = cBp, nBin = 40){
+  nG = nrow(gTyp)
+  a.ct = data.frame(generation = rep(seq_len(nG)-1, ncol(gTyp)), value = as.numeric(val), genotype = factor(as.numeric(gTyp), levels = sort(unique(gTyp[1,]))))
+  bH = max(a.ct$value, 1e-9) / nBin # bin height
+  a.sh = aggregate(n ~ generation + genotype + bin, data = data.frame(a.ct[, c("generation", "genotype")], bin = pmin(floor(a.ct$value / bH), nBin - 1), n = 1), FUN = sum)
+  a.sh$share = a.sh$n / ave(a.sh$n, a.sh$generation, a.sh$genotype, FUN = sum)
+  a.sh$value = (a.sh$bin + .5) * bH
+  i0 = expand.grid(generation = seq_len(nG)-1, genotype = levels(a.ct$genotype))
+  i0 = i0[!(paste(i0$generation, i0$genotype) %in% paste(a.ct$generation, a.ct$genotype)),]
+  if(nrow(i0) > 0){ a.ct = rbind(a.ct, data.frame(generation = i0$generation, value = 0, genotype = factor(i0$genotype, levels = levels(a.ct$genotype)))) }
+  k = min(10, nG) # spline basis size (knots on distinct generations)
+  ggplot(a.ct, aes(x = generation, y = value, colour = genotype)) +
+    geom_tile(data = a.sh, aes(fill = genotype, alpha = share), width = 1, height = bH, colour = NA) +
+    geom_smooth(method = "gam", formula = y ~ s(x, bs = "cr", k = k), method.args = list(method = "GCV.Cp"), se = FALSE) +
+    scale_colour_manual(values = setNames(rep_len(col, nlevels(a.ct$genotype)), levels(a.ct$genotype)), aesthetics = c("colour", "fill"), drop = TRUE) + # same colour order as the genealogy plot
+    scale_alpha_continuous(range = c(.1, .5), limits = c(0, 1), name = "Share of genotype\nin bin") +
+    scale_y_continuous(expand = expansion(mult = c(0, .05))) + coord_cartesian(xlim = c(0, xmax), ylim = c(0, NA)) + theme_bw() + theme(plot.title = element_text(size = 10)) + # y clipped at 0: hides spline overshoot without refitting
+    labs(y = ylab, x = "Generation", title = title)
+}

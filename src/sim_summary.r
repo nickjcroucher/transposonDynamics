@@ -42,24 +42,7 @@ for(i in seq_len(gEn)){
   i0 = matrix(as.integer(unlist(strsplit(rec.offspring0[i,], ";"), use.names = FALSE)), nrow = 2) # row k = parent of chromosome copy k-1
   gTyp[i,] = if(i == 1){ c(i0[1,], i0[2,]) }else{ gTyp[i-1, c(i0[1,], i0[2,])] } # gen 0 holds genotype IDs; later gens index the previous generation's segregants
 };rm(i, i0)
-a.ct = data.frame(generation = rep(seq_len(gEn)-1, ncol(gTyp)), fitness = as.numeric(rec.Fitness0), genotype = factor(as.numeric(gTyp), levels = sort(unique(gTyp[1,]))))
-## shading: per generation and genotype, share of that genotype's individuals in each fitness bin (real individuals only, before the extinction zero-fill)
-i1 = max(a.ct$fitness, 1e-9) / 40 # bin height: 40 bins between 0 and the highest fitness
-a.sh = aggregate(n ~ generation + genotype + bin, data = data.frame(a.ct[, c("generation", "genotype")], bin = pmin(floor(a.ct$fitness / i1), 39), n = 1), FUN = sum)
-a.sh$share = a.sh$n / ave(a.sh$n, a.sh$generation, a.sh$genotype, FUN = sum)
-a.sh$fitness = (a.sh$bin + .5) * i1
-i0 = expand.grid(generation = seq_len(gEn)-1, genotype = levels(a.ct$genotype)) # generations where a genotype has no carrier score fitness 0, so every spline spans the x-axis and drops to 0 on extinction
-i0 = i0[!(paste(i0$generation, i0$genotype) %in% paste(a.ct$generation, a.ct$genotype)),]
-if(nrow(i0) > 0){ a.ct = rbind(a.ct, data.frame(generation = i0$generation, fitness = 0, genotype = factor(i0$genotype, levels = levels(a.ct$genotype)))) }
-gTyp = min(10, gEn); rm(i0) # spline basis size (knots on distinct generations)
-print(ggplot(a.ct, aes(x = generation, y = fitness, colour = genotype)) +
-  geom_tile(data = a.sh, aes(fill = genotype, alpha = share), width = 1, height = i1, colour = NA) +
-  geom_smooth(method = "gam", formula = y ~ s(x, bs = "cr", k = gTyp), se = FALSE) +
-  scale_colour_manual(values = setNames(rep_len(cBp, nlevels(a.ct$genotype)), levels(a.ct$genotype)), aesthetics = c("colour", "fill"), drop = TRUE) + # same colour order as the genealogy plot
-  scale_alpha_continuous(range = c(.1, .5), limits = c(0, 1), name = "Share of genotype\nin fitness bin") +
-  scale_y_continuous(expand = expansion(mult = c(0, .05))) + coord_cartesian(xlim = c(0, gEn.max), ylim = c(0, NA)) + theme_bw() + theme(plot.title = element_text(size = 10)) + # y clipped at 0: hides spline overshoot without refitting
-  labs(y = "Individual Fitness", x = "Generation", title = paste0("Distribution of host fitness per generation [N = ",hPop,"] \n(df = rec.Fitness) rep = ",argv[3],", scenario = ",argv[5])))
-rm(gTyp, a.sh, i1)
+print(gSpline(rec.Fitness0, gTyp, ylab = "Individual Fitness", title = paste0("Distribution of host fitness per generation [N = ",hPop,"] \n(df = rec.Fitness) rep = ",argv[3],", scenario = ",argv[5])))
 
 ##### Transposon parameters mapping #####
 # cat(date(),": Distribution of transposons in the population",argv[3],"-",argv[5],"\n")
@@ -77,6 +60,8 @@ rm(gTyp, a.sh, i1)
 
 a.ct = data.frame(generation = seq_len(nrow(rec.tpnCount0))-1, tpncount = as.numeric(rec.tpnCount0))
 beeswarm(tpncount ~ generation, data = a.ct, col = cBr[a.ct$generation + 1], corral = "wrap", ylab = "Transposon count", xlab = "Generation", main = paste0("Distribution of transposon copy number per generation [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))
+print(gSpline(cbind(rec.tpnCount0, rec.tpnCount0), gTyp, ylab = "Transposon count", title = paste0("Distribution of transposon copy number per generation [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))) # host count on both chromosome copies, each under its own genotype
+rm(gTyp)
 
 # cat(date(),": Transposon counts",argv[3],"-",argv[5],"\n")
 plot(x = seq_len(gEn)-1, y = log10(rowSums(rec.tpnCount0)+1), xlim = c(0, gEn.max), ylim = c(0, max(log10(rowSums(rec.tpnCount0)+1))), xlab = "Generation", ylab = "Total transposon copy number [log10(y+1)]", main = paste0("Total transposon copy number [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))
