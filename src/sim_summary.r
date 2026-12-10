@@ -42,7 +42,7 @@ for(i in seq_len(gEn)){
   i0 = matrix(as.integer(unlist(strsplit(rec.offspring0[i,], ";"), use.names = FALSE)), nrow = 2) # row k = parent of chromosome copy k-1
   gTyp[i,] = if(i == 1){ c(i0[1,], i0[2,]) }else{ gTyp[i-1, c(i0[1,], i0[2,])] } # gen 0 holds genotype IDs; later gens index the previous generation's segregants
 };rm(i, i0)
-print(gSpline(rec.Fitness0, gTyp, ylab = "Individual Fitness", title = paste0("Distribution of host fitness per generation [N = ",hPop,"] \n(df = rec.Fitness) rep = ",argv[3],", scenario = ",argv[5])))
+print(gSpline(rep(seq_len(gEn)-1, ncol(gTyp)), as.numeric(rec.Fitness0), as.numeric(gTyp), gTyp[1,], ylab = "Individual Fitness", title = paste0("Distribution of host fitness per generation [N = ",hPop,"] \n(df = rec.Fitness) rep = ",argv[3],", scenario = ",argv[5])))
 
 ##### Transposon parameters mapping #####
 # cat(date(),": Distribution of transposons in the population",argv[3],"-",argv[5],"\n")
@@ -60,8 +60,19 @@ print(gSpline(rec.Fitness0, gTyp, ylab = "Individual Fitness", title = paste0("D
 
 a.ct = data.frame(generation = seq_len(nrow(rec.tpnCount0))-1, tpncount = as.numeric(rec.tpnCount0))
 beeswarm(tpncount ~ generation, data = a.ct, col = cBr[a.ct$generation + 1], corral = "wrap", ylab = "Transposon count", xlab = "Generation", main = paste0("Distribution of transposon copy number per generation [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))
-print(gSpline(cbind(rec.tpnCount0, rec.tpnCount0), gTyp, ylab = "Transposon count", title = paste0("Distribution of transposon copy number per generation [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))) # host count on both chromosome copies, each under its own genotype
-rm(gTyp)
+print(gSpline(rep(seq_len(gEn)-1, ncol(gTyp)), as.numeric(cbind(rec.tpnCount0, rec.tpnCount0)), as.numeric(gTyp), gTyp[1,], ylab = "Transposon count", title = paste0("Distribution of transposon copy number per generation [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))) # host count on both chromosome copies, each under its own genotype
+
+## jump and copy rates: one observation per transposon, under the genotype of the chromosome copy carrying it (gene field "g0..."/"i1...": digit = copy)
+i0 = strsplit(as.character(rec.transposon0), ";", fixed = TRUE) # column-major: entry k is generation (k-1) %% gEn, host (k-1) %/% gEn + 1
+i1 = rep(seq_along(i0) - 1, lengths(i0)); i0 = unlist(i0, use.names = FALSE)
+i1 = i1[!is.na(i0) & i0 != ""]; i0 = i0[!is.na(i0) & i0 != ""]
+t.rt = data.frame(generation = i1 %% gEn, genotype = gTyp[cbind(i1 %% gEn + 1, i1 %/% gEn + 1 + as.integer(substr(i0, 2, 2)) * hPop)],
+  jumpRate = as.numeric(sub("^(?:[^!]*!){6}([^!]*)!.*$", "\\1", i0, perl = TRUE)), copyRate = as.numeric(sub("^(?:[^!]*!){8}([^!]*)!.*$", "\\1", i0, perl = TRUE)))
+rm(i0, i1)
+print(gSpline(t.rt$generation, t.rt$jumpRate, t.rt$genotype, gTyp[1,], ylab = "Jump rate", title = paste0("Distribution of transposon jump rate per generation [N = ",hPop,"] \n(df = rec.transposon) rep = ",argv[3],", scenario = ",argv[5])))
+print(gSpline(t.rt$generation, t.rt$copyRate, t.rt$genotype, gTyp[1,], ylab = "Copy rate", title = paste0("Distribution of transposon copy rate per generation [N = ",hPop,"] \n(df = rec.transposon) rep = ",argv[3],", scenario = ",argv[5])))
+print(gSpline(rep(seq_len(gEn)-1, ncol(gTyp)), as.numeric(cbind(rec.gRecom0, rec.gRecom0)), as.numeric(gTyp), gTyp[1,], ylab = "Homologous auto-recombination rate", title = paste0("Distribution of host homologous auto-recombination rate per generation [N = ",hPop,"] \n(df = rec.gRecom) rep = ",argv[3],", scenario = ",argv[5]))) # host rate on both chromosome copies, each under its own genotype
+rm(gTyp, t.rt)
 
 # cat(date(),": Transposon counts",argv[3],"-",argv[5],"\n")
 plot(x = seq_len(gEn)-1, y = log10(rowSums(rec.tpnCount0)+1), xlim = c(0, gEn.max), ylim = c(0, max(log10(rowSums(rec.tpnCount0)+1))), xlab = "Generation", ylab = "Total transposon copy number [log10(y+1)]", main = paste0("Total transposon copy number [N = ",hPop,"] \n(df = rec.tpnCount) rep = ",argv[3],", scenario = ",argv[5]))

@@ -52,8 +52,8 @@
 # BSUB -o ../work/pj02-%J-%I.o
 # BSUB -e ../work/pj02-%J-%I.e
 # BSUB -q normal
-# BSUB -M 8000
-# BSUB -R "select[mem>8000] rusage[mem=8000] span[hosts=1]"
+# BSUB -M 1000
+# BSUB -R "select[mem>1000] rusage[mem=1000] span[hosts=1]"
 # BSUB -J "euk_tnseq"
 
 set -euo pipefail

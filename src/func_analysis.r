@@ -72,13 +72,12 @@ get_mode <- function(v) {
 }
 
 ##### f: Spline per genotype over generations, shaded by binned share #####
-# val: gEn x (2*hPop) values per chromosome copy (columns as in rec.Fitness); gTyp: same-shape founder genotype IDs traced through rec.offspring
-# Generations where a genotype has no carrier score 0, so every spline spans the x-axis and drops to 0 on extinction.
+# generation, value, genotype: one entry per observation (chromosome copy, host or transposon); lev: all founder genotype IDs (gTyp[1,])
+# Generations where a genotype has no observation score 0, so every spline spans the x-axis and drops to 0 on extinction.
 # Smoothness by GCV (ggplot default REML fails when a genotype has zero variance, e.g. constant transposon count).
-# Shading: per generation and genotype, share of that genotype's carriers in each of nBin value bins (carriers only), alpha 0.1-0.5.
-gSpline = function(val, gTyp, ylab, title, xmax = gEn.max, col = cBp, nBin = 40){
-  nG = nrow(gTyp)
-  a.ct = data.frame(generation = rep(seq_len(nG)-1, ncol(gTyp)), value = as.numeric(val), genotype = factor(as.numeric(gTyp), levels = sort(unique(gTyp[1,]))))
+# Shading: per generation and genotype, share of that genotype's observations in each of nBin value bins (observations only), alpha 0.1-0.5.
+gSpline = function(generation, value, genotype, lev, ylab, title, nG = gEn, xmax = gEn.max, col = cBp, nBin = 40){
+  a.ct = data.frame(generation = generation, value = value, genotype = factor(genotype, levels = sort(unique(lev))))
   bH = max(a.ct$value, 1e-9) / nBin # bin height
   a.sh = aggregate(n ~ generation + genotype + bin, data = data.frame(a.ct[, c("generation", "genotype")], bin = pmin(floor(a.ct$value / bH), nBin - 1), n = 1), FUN = sum)
   a.sh$share = a.sh$n / ave(a.sh$n, a.sh$generation, a.sh$genotype, FUN = sum)
