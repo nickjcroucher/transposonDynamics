@@ -1,8 +1,8 @@
 #!/bin/env Rscript
 # author: ph-u
-# script: 20260904_tpnEqm.r
+# script: p_f_20260904_tpnEqm.r
 # desc: proportion of recombination genes hit per generation in population
-# in: bsub < 20260904_tpnEqm.r
+# in: bsub < p_f_20260904_tpnEqm.r
 # out: data/20260904_tpnEqm.rda
 # arg: 0
 # date: 20260904

@@ -1,8 +1,8 @@
 #!/bin/env Rscript
 # author: ph-u
-# script: 20260904_tpnEqm-comHist.r
+# script: p_f_20260904_tpnEqm-comHist.r
 # desc: Compare transposon spread on gene recombination mechanisms between survived and eliminated populations
-# in: Rscript 20260904_tpnEqm-comHist.r
+# in: Rscript p_f_20260904_tpnEqm-comHist.r
 # out: upload/20260904_tpnEqm-comHist.pdf
 # arg: 0
 # date: 20260907

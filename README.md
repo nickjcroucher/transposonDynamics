@@ -213,10 +213,12 @@ What the plot shows:
 
 | View | Colour | Total transposon count |
 |---|---|---|
-| 2D (z = none) | Heatmap of the share of hosts with no transposons | Contour lines |
+| 2D (z = none) | Heatmap of the share of hosts with no transposons, at 50% opacity | Contour lines at fixed levels, each piece labelled with its value |
 | 3D (z chosen) | Marker colour: share of hosts with no transposons | Marker size, and grey isosurfaces (3D contour lines) that a "surfaces" box switches off |
 
 The total is shown on a log10(total + 1) scale by default. Numeric parameters that span several orders of magnitude, such as the rates, get a log axis with 0 one step below the smallest positive value. A parameter can sit on one axis only: choosing one that's already on another axis swaps the two.
+
+**Why contour lines are open segments:** each cell is one parameter combination, and the lines are drawn between cell centres. A line ends where it meets the outermost centres, so it stops half a cell short of the plot's edge, and it is cut wherever a cell has no finished runs. A line closes into a loop only when the total peaks or dips inside the grid. Over a grid of 6 rate values the total usually rises steadily in one direction, so most lines run from one side to another. Each piece carries its own value label.
 
 Plotly can't draw a 3D surface through missing points. So when some x-y-z combinations have no finished runs yet, they're filled with the mean of their neighbours for the surfaces only, and the page says how many. The markers and hover values always show the real data.
 
@@ -237,7 +239,8 @@ Rscript ana_contour.r step=10 cores=4
 |---|---|---|
 | `data` | `../data` | Folder with the `ana--<rep>_<scenario>.rda` files |
 | `rerun` | `<data>/rerun.csv` | Runs in the batch |
-| `raw` | `../raw` | `scenario.csv` and the transposon and host templates |
+| `raw` | `../raw` | `scenario.csv` and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
+| `sif` | `../src/transposondynamics_latest.sif` | Container the simulations ran in; its `/raw` tables are compared with `raw` |
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
 | `out` | `../res` | Output folder |
 | `step` | `5` | Generation step of the generation slider in the interactive plot |
@@ -252,6 +255,14 @@ Outputs, in `res/`:
 | `ana_contour--<date>.pdf` | Static lattice version: jump rate × copy rate, one panel per recombination rate, last generation, one page per combination of the other varying parameters |
 | `ana_contour--<date>_cells.csv` | Every plotted value, with all 13 parameters per row |
 | `ana_contour--<date>_runs.csv` | Every run's status, and why each skipped run was skipped |
+
+**Scenario tables must match the simulations.** A scenario number is a row of `scenario.csv`, so it means different parameters in different versions of the tables. The farm jobs run `simulate.r` inside the container, which reads its own copy of `raw/`, while `ana_contour.r` runs outside it and reads `raw=`. If `raw=` holds older or newer tables, every run is silently labelled with the wrong parameters. On 11 Dec 2026 this put the `genotoxic = 0` batch `rerun-hap-evo.csv` on the page as `genotoxic` 1–3. The script stops with an error naming the fix when it finds a mismatch:
+
+1. **Container check:** when `sif` exists and `apptainer` is on the `PATH`, it compares the three table files with the container's `/raw` copies. `ana_contour.sh` puts farm22's `apptainer` on the `PATH`.
+2. **Run-file check (no container):** it compares the transposon IDs recorded at generation 0 in up to 5 of the smallest readable `tPn--*.rda` files with what `scenario.csv` says. This can't see a change that touches only host parameters, and it checks nothing if none of the files are readable yet. A warning says so.
+3. **Per-run check:** `ana` files from runs made since this change carry their scenario row (`sCene`, plus `tPn.0` and `host.0`). Every such run is compared with `scenario.csv`.
+
+To fix a mismatch, copy `raw/template-tpn.csv`, `raw/template-host.csv` and `raw/scenario.csv` from the repository into the folder `raw=` points at. No simulation needs re-running.
 
 Which runs count:
 
@@ -426,10 +437,14 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
 | `src_ind/` | Analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` (SATAY yeast data) |
+| `src_ind/p_f_fig_pipeline.r`, `src_ind/p_f_fig_pipeline_SI.r` | Publication figures of the TraDIS2counts pipeline and the model: main text (`res/fig_pipeline.{pdf,png}`) and Supplementary Information (`res/fig_pipeline_SI.{pdf,png}`). Run from `src_ind/`: `Rscript p_f_fig_pipeline.r [outDir]` |
+| `src_ind/p_f_20260904_tpnEqm.r`, `src_ind/p_f_20260904_tpnEqm-comHist.r` | Recombination-machinery genes hit by transposons per generation, and how surviving and eliminated populations compare |
 | `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |
 | `src_pfam/` | Transposase protein family analyses |
 | `OOP_transposon_model.Rmd` | Model description notebook |
 | `Dockerfile`, `env.yaml` | Container and conda environment |
+
+Standalone scripts whose name starts with `p_f_` make figures. `.gitignore` ignores every name starting with `p_`, so add a new `p_f_` script with `git add -f`; once tracked, git follows its changes as usual.
 
 ## Changes that affect results
 

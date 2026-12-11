@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
-# fig_pipeline.r — two-panel overview figure
+# p_f_fig_pipeline.r — two-panel overview figure
 #   a  TraDIS2counts Nextflow pipeline (raw Tn-seq reads -> gene counts -> gene fitness)
 #   b  transposon ecology model (simulate.r), one generation as a cycle
-# Run from src_ind/:  Rscript fig_pipeline.r [outDir]
+# Run from src_ind/:  Rscript p_f_fig_pipeline.r [outDir]
 # Writes <outDir>/fig_pipeline.pdf (vector, fonts embedded by cairo) and .png (600 dpi).
 # Colours: Okabe & Ito (2008) colour-blind-safe palette. Font: Arial (sans serif).
 

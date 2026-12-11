@@ -11,12 +11,13 @@
 # BSUB -G ph17g
 # BSUB -o ../work/ana_contour-%J.o
 # BSUB -e ../work/ana_contour-%J.e
-# BSUB -q normal
+# BSUB -q week
 # BSUB -n 4
 # BSUB -M 4000
 # BSUB -R "select[mem>4000] rusage[mem=4000] span[hosts=1]"
 # BSUB -J "anaContour"
 
+PATH="/software/isg/private/wrappers/apptainer/1.4.0:$PATH" # apptainer, for the table check against the container (as in src/sangerHPC_child.sh)
 mkdir -p ../work ../res
 Rscript ana_contour.r
 

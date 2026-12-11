@@ -13,7 +13,8 @@
 #     keys (defaults):
 #       data=../data            folder with ana--<rep>_<scenario>.rda files and rerun.csv
 #       rerun=<data>/rerun.csv  runs in the batch: "replicate,scenario" per line, no header
-#       raw=../raw              scenario.csv, *-tpn.csv and *-host.csv
+#       raw=../raw              scenario.csv, *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
+#       sif=../src/transposondynamics_latest.sif   container the simulations ran in; its /raw tables are compared with raw=
 #       logs=../work            simulation logs; searched for the "simulation completed" line of each run
 #       out=../res              output folder
 #       step=5                  generation step of the slider in the interactive plot
@@ -29,10 +30,10 @@
 #     holds every generation up to that point; unfinished, missing, unreadable or inconsistent runs are skipped
 #   - "Host population eliminated: gen N"  -> generations N .. max are NA (left out of the replicate means)
 #   - "Transposons eliminated: gen N"      -> generations N .. max have 0 transposons in every host
-# date: 20261207, 20261208
+# date: 20261207, 20261208, 20261211
 
 ##### Settings #####
-opt = list(data = "../data", rerun = NA, raw = "../raw", logs = "../work", out = "../res",
+opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", out = "../res",
            step = "5", logTotal = "TRUE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
 for(a in commandArgs(TRUE)){
   kv = strsplit(a, "=", fixed = TRUE)[[1]]
@@ -58,7 +59,7 @@ if(length(f.tpn) != 1 || length(f.hos) != 1){stop("Need exactly one *-tpn.csv an
 tpn = read.csv(f.tpn, header = TRUE)
 hos = read.csv(f.hos, header = TRUE)
 sCe = read.csv(file.path(opt$raw, "scenario.csv"), header = TRUE, colClasses = c("character", "integer")) # data row n = scenario n (as in simulate.r)
-rm(f0, f.tpn, f.hos)
+rm(f0)
 if(any(runs$sce > nrow(sCe))){stop("Scenario numbers beyond the end of scenario.csv: ", paste(head(runs$sce[runs$sce > nrow(sCe)]), collapse = ", "))}
 
 t0 = strsplit(sCe$transposon[runs$sce], ";")
@@ -67,6 +68,37 @@ runs = cbind(runs,
              tpn[match(sapply(t0, `[`, 1), tpn$uniqID), c("jumpRate", "jumpH1", "copyRate", "copyH1", "copyDir", "size")],
              hos[sCe$host[runs$sce], ])
 row.names(runs) = NULL; rm(t0)
+
+## Table check: the simulations read the tables inside the container (sif), this script reads opt$raw. If they differ, scenario
+## numbers point to other parameters and every run is mislabelled. 1) compare file fingerprints with the container's /raw;
+## 2) without the container, compare the transposon IDs recorded at generation 0 in a few run files (smallest readable
+## tPn--*.rda) with scenario.csv; 3) ana files from newer runs carry their own scenario row (sCene), checked per run in section 3.
+tblErr = function(n, eg){stop("The tables in ", normalizePath(opt$raw), " do not match the ones the simulations used (", n, ", e.g. ", eg,
+                              "). Copy raw/template-tpn.csv, raw/template-host.csv and raw/scenario.csv from the repository (the container's copies) into ", opt$raw, ", or point raw= at them.", call. = FALSE)}
+i0 = c(tpn = f.tpn, host = f.hos, scenario = file.path(opt$raw, "scenario.csv")); rm(f.tpn, f.hos)
+if(file.exists(opt$sif) && nzchar(Sys.which("apptainer"))){
+  i1 = suppressWarnings(system2("apptainer", c("exec", shQuote(opt$sif), "md5sum", "/raw/template-tpn.csv", "/raw/template-host.csv", "/raw/scenario.csv"), stdout = TRUE, stderr = FALSE))
+  i1 = sub(" .*", "", i1)
+  if(length(i1) != 3){stop("Could not read the tables inside ", opt$sif, " to check raw=", opt$raw, call. = FALSE)}
+  i2 = unname(tools::md5sum(i0)) != i1
+  if(any(i2)){tblErr(paste(names(i0)[i2], "table differs from the container's"), paste0(basename(i0[i2][1]), " in raw= vs /raw in ", basename(opt$sif)))}
+  cat(date(), ": table check: raw= tables match the container", basename(opt$sif), "\n")
+}else{
+  i1 = file.path(opt$data, paste0("tPn--", runs$rep, "_", runs$sce, ".rda")); i2 = file.size(i1); i2[is.na(i2)] = Inf
+  cHk = 0; bAd = character(0)
+  for(k in order(i2)[seq_len(min(5, sum(is.finite(i2))))]){
+    e = new.env()
+    if(is.null(tryCatch({withCallingHandlers(load(i1[k], envir = e), warning = function(w){stop(conditionMessage(w))}); TRUE}, error = function(err){NULL})) || !is.matrix(e$rec.transposon)){next} # still being written
+    rID = unique(sub("^(?:[^!]*!){4}([^!]*)!.*$", "\\1", unlist(strsplit(e$rec.transposon[1, e$rec.transposon[1,] != ""], ";")), perl = TRUE))
+    cHk = cHk + 1
+    if(!all(rID %in% strsplit(sCe$transposon[runs$sce[k]], ";")[[1]])){bAd = c(bAd, paste0("run ", runs$rep[k], "-", runs$sce[k], " carries transposon ", rID[1], ", scenario.csv says ", sCe$transposon[runs$sce[k]]))}
+  }
+  if(length(bAd) > 0){tblErr(paste(length(bAd), "of", cHk, "checked runs disagree"), bAd[1])}
+  warning("Container ", opt$sif, if(nzchar(Sys.which("apptainer"))) " not found" else " not checked (apptainer not on PATH)", "; table check on ", cHk, " run file(s)",
+          if(cHk == 0) " only: none readable yet, so raw= is unchecked except for runs whose ana file carries its scenario row" else "", call. = FALSE)
+  rm(cHk, bAd)
+}
+rm(list = intersect(ls(), c("i0", "i1", "i2", "k", "e", "rID")))
 
 ## Parameters other than jump, copy and recombination rates that vary across the batch: one plot per combination
 gV = c("jumpH1", "copyH1", "copyDir", "size", "recomH1", "cell", "homologousAutoRecom", "hAReomH1", "transposonEffect", "genotoxic")
@@ -103,6 +135,10 @@ rdAna = function(k){
   r = tryCatch({withCallingHandlers(load(f, envir = e), warning = function(w){stop(conditionMessage(w))}); NULL},
                error = function(err){paste("unreadable ana file (still being written or corrupted):", conditionMessage(err))})
   if(!is.null(r)){return(list(reason = r))}
+  if(!is.null(e$sCene) && !identical(c(as.character(e$sCene$transposon), as.integer(e$sCene$host)), c(sCe$transposon[runs$sce[k]], sCe$host[runs$sce[k]]))){ # scenario row the run used vs opt$raw
+    return(list(reason = NA, tableMismatch = paste0("run ", runs$rep[k], "-", runs$sce[k], " used transposon ", e$sCene$transposon, " / host row ", e$sCene$host,
+                                                    ", scenario.csv says ", sCe$transposon[runs$sce[k]], " / ", sCe$host[runs$sce[k]])))
+  }
   x = e$rec.tpnCount
   if(!is.matrix(x) || !is.numeric(x) || nrow(x) < 1){return(list(reason = "ana file has no rec.tpnCount matrix"))}
   nG = nrow(x)
@@ -126,6 +162,7 @@ rdAna = function(k){
 aNa = parallel::mclapply(seq_len(nrow(runs)), rdAna, mc.cores = opt$cores, mc.preschedule = FALSE)
 bad = sapply(aNa, function(x){inherits(x, "try-error") || is.null(x$reason) && is.null(x$tot)})
 if(any(bad)){aNa[bad] = lapply(aNa[bad], function(x){list(reason = paste("worker failed:", as.character(x)))})}
+i0 = unlist(lapply(aNa, `[[`, "tableMismatch")); if(length(i0) > 0){tblErr(paste(length(i0), "run(s) used another scenario row"), i0[1])}; rm(i0)
 runs$status = sapply(aNa, function(x){if(is.na(x$reason)) x$status else "skipped"})
 runs$reason = sapply(aNa, function(x){x$reason})
 
@@ -192,7 +229,7 @@ d$panel = factor(paste("recombination rate", axLab(d$recom)), levels = paste("re
 pdf(paste0(oUt, ".pdf"), width = 11, height = 8.5)
 for(g in grp){
   dg = d[d$group == g,]
-  print(levelplot(transposonFreeHosts ~ xi * yi | panel, data = dg, at = seq(0, 1, .05), col.regions = hcl.colors(25, "viridis"),
+  print(levelplot(transposonFreeHosts ~ xi * yi | panel, data = dg, at = seq(0, 1, .05), col.regions = hcl.colors(25, "viridis", alpha = .5),
     xlab = "Transposon jump rate", ylab = "Transposon copy rate", as.table = TRUE,
     main = list(paste0(g, "\ngeneration ", G - 1, ": colour = share of transposon-free hosts; lines = ", zLab), cex = .9),
     scales = list(x = list(at = seq_along(xV), labels = axLab(xV), rot = 45), y = list(at = seq_along(yV), labels = axLab(yV))),
@@ -235,13 +272,15 @@ dAt = list(params = pInfo, ci = cI, n = I(unname(nRun)), gens = I(gens),
 
 ## Trace and layout templates from plotly; the page fills in the data for the chosen axes
 cAx = list(colorscale = "Viridis", cmin = 0, cmax = 1, colorbar = list(title = list(text = "Transposon-free<br>hosts"), tickformat = ".0%"))
+i0 = grDevices::col2rgb(viridisLite::viridis(11)) # 2D heatmap: Viridis at alpha 0.5 so contour lines and labels read through; the colour bar shows the same alpha
+c2D = lapply(0:10, function(k){list(k / 10, sprintf("rgba(%d,%d,%d,0.5)", i0[1, k + 1], i0[2, k + 1], i0[3, k + 1]))}); rm(i0)
 t2 = plotly_build(plot_ly() %>%
   add_heatmap(x = 0:1, y = 0:1, z = matrix(0, 2, 2), coloraxis = "coloraxis", xgap = 1, ygap = 1, hovertemplate = "%{text}<extra></extra>") %>%
-  add_contour(x = 0:1, y = 0:1, z = matrix(0, 2, 2), showscale = FALSE, hoverinfo = "skip",
+  add_contour(x = 0:1, y = 0:1, z = matrix(0, 2, 2), showscale = FALSE, hoverinfo = "skip", autocontour = FALSE, # fixed levels (cLev) in every view
               colorscale = list(c(0, "black"), c(1, "black")), line = list(width = 1.5),
-              contours = list(coloring = "lines", showlabels = TRUE, start = min(cLev), end = max(cLev), size = diff(cLev)[1],
-                              labelfont = list(size = 11, color = "black"))) %>%
-  layout(coloraxis = cAx, xaxis = list(title = list(text = "x"), zeroline = FALSE), yaxis = list(title = list(text = "y"), zeroline = FALSE),
+              contours = list(coloring = "lines", showlabels = FALSE, # values are drawn by contourLabels() on the page, one per line piece start = min(cLev), end = max(cLev), size = diff(cLev)[1],
+                              labelfont = list(size = 13, color = "black"))) %>%
+  layout(coloraxis = modifyList(cAx, list(colorscale = c2D)), xaxis = list(title = list(text = "x"), zeroline = FALSE), yaxis = list(title = list(text = "y"), zeroline = FALSE),
          margin = list(t = 70, r = 20), showlegend = FALSE, title = list(text = "", font = list(size = 13), x = 0, xanchor = "left")))$x
 t3 = plotly_build(plot_ly() %>%
   add_trace(type = "scatter3d", mode = "markers", x = 0, y = 0, z = 0, hovertemplate = "%{text}<extra></extra>",
@@ -304,6 +343,36 @@ const C = DAT.n.length, AX = ["x", "y", "z"];
 const st = {x: DAT.def.x, y: DAT.def.y, z: DAT.def.z, fixed: Object.assign({}, DAT.def.fixed), t: DAT.gens.length - 1, iso: true};
 const fmt = new Intl.NumberFormat("en", {maximumFractionDigits: 0});
 const lt = v => v === null ? null : (DAT.logTotal ? Math.log10(v + 1) : v);
+// Contour values: one label per connected piece of each contour line. Crossings are found on the edges between
+// neighbouring cells with values (as plotly draws the lines, between cell centres); crossings sharing a grid square
+// belong to the same piece; each piece is labelled at the crossing nearest its centroid.
+function contourLabels(xs, ys, Z) {
+  const nx = xs.length, ny = ys.length, ok = v => v !== null && v !== undefined && !isNaN(v), ann = [];
+  const lv = []; for (let v = DAT.cLev.start; v <= DAT.cLev.end + 1e-9; v += DAT.cLev.size) lv.push(+v.toFixed(10));
+  lv.forEach(L => {
+    const pts = {}, par = {}, find = k => par[k] === k ? k : (par[k] = find(par[k]));
+    const cut = (a, b) => ok(a) && ok(b) && ((a < L) !== (b < L)), f = (a, b) => (L - a) / (b - a);
+    for (let i = 0; i < ny; i++) for (let j = 0; j < nx; j++) {
+      if (j + 1 < nx && cut(Z[i][j], Z[i][j + 1])) pts["h" + i + "," + j] = {x: xs[j] + f(Z[i][j], Z[i][j + 1]) * (xs[j + 1] - xs[j]), y: ys[i]};
+      if (i + 1 < ny && cut(Z[i][j], Z[i + 1][j])) pts["v" + i + "," + j] = {x: xs[j], y: ys[i] + f(Z[i][j], Z[i + 1][j]) * (ys[i + 1] - ys[i])};
+    }
+    Object.keys(pts).forEach(k => { par[k] = k; });
+    for (let i = 0; i + 1 < ny; i++) for (let j = 0; j + 1 < nx; j++) { // a square with four values joins its crossings
+      if (![Z[i][j], Z[i][j + 1], Z[i + 1][j], Z[i + 1][j + 1]].every(ok)) continue;
+      const e = ["h" + i + "," + j, "h" + (i + 1) + "," + j, "v" + i + "," + j, "v" + i + "," + (j + 1)].filter(k => k in pts);
+      e.slice(1).forEach(k => { par[find(k)] = find(e[0]); });
+    }
+    const grp = {}; Object.keys(pts).forEach(k => { (grp[find(k)] = grp[find(k)] || []).push(pts[k]); });
+    Object.values(grp).forEach(g => {
+      if (g.length < 2) return; // a lone crossing draws no line
+      const cx = g.reduce((s, p) => s + p.x, 0) / g.length, cy = g.reduce((s, p) => s + p.y, 0) / g.length;
+      const p = g.reduce((b, q) => ((q.x - cx) ** 2 + (q.y - cy) ** 2 < (b.x - cx) ** 2 + (b.y - cy) ** 2 ? q : b));
+      ann.push({x: p.x, y: p.y, text: String(+L.toPrecision(3)), showarrow: false, font: {size: 12, color: "black"},
+                bgcolor: "rgba(255,255,255,0.8)", borderpad: 1});
+    });
+  });
+  return ann;
+}
 const clone = o => JSON.parse(JSON.stringify(o));
 const onAxes = () => AX.map(a => st[a]).filter(v => v !== "none");
 
@@ -416,8 +485,10 @@ function draw() {
     const F = blank(), T = blank(), H = Y.pos.map((_, i) => X.pos.map((_, j) => axisText([j, i]) + "<br>no finished runs yet"));
     cs.forEach(c => { const i = DAT.ci[Y.name][c], j = DAT.ci[X.name][c]; F[i][j] = DAT.free[st.t][c]; T[i][j] = lt(DAT.tot[st.t][c]); H[i][j] = cellText(c); });
     data = [Object.assign(clone(TPL.heat), {x: X.pos, y: Y.pos, z: F, text: H})];
-    if (nx > 1 && ny > 1) data.push(Object.assign(clone(TPL.cont), {x: X.pos, y: Y.pos, z: T}));
+    if (nx > 1 && ny > 1) data.push(Object.assign(clone(TPL.cont), {x: X.pos, y: Y.pos, z: T, autocontour: false, // levels set here: plotly_build drops start/end/size from the template
+      contours: Object.assign(clone(TPL.cont.contours), {start: DAT.cLev.start, end: DAT.cLev.end, size: DAT.cLev.size})}));
     lay = clone(TPL.lay2); lay.xaxis = Object.assign(lay.xaxis || {}, axisDef(X)); lay.yaxis = Object.assign(lay.yaxis || {}, axisDef(Y));
+    if (nx > 1 && ny > 1) lay.annotations = (lay.annotations || []).concat(contourLabels(X.pos, Y.pos, T));
     lay.height = 620;
   } else {
     const Z = byName[st.z], pts = cs.filter(c => DAT.free[st.t][c] !== null);

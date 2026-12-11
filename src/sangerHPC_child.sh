@@ -14,6 +14,7 @@
 # BSUB -M 8000
 # BSUB -R "select[mem>8000] rusage[mem=8000] span[hosts=1]"
 # BSUB -J "tdy[1-mAx]"
+# BSUB -Q "EXCLUDE(64)"
 
 PATH="/software/isg/private/wrappers/apptainer/1.4.0:$PATH"
 
