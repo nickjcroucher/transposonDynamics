@@ -216,7 +216,7 @@ What the plot shows:
 | 2D (z = none) | Heatmap of the share of hosts with no transposons, at 50% opacity | Contour lines at fixed levels, each piece labelled with its value |
 | 3D (z chosen) | Marker colour: share of hosts with no transposons | Marker size, and grey isosurfaces (3D contour lines) that a "surfaces" box switches off |
 
-The total is shown on a log10(total + 1) scale by default. Numeric parameters that span several orders of magnitude, such as the rates, get a log axis with 0 one step below the smallest positive value. A parameter can sit on one axis only: choosing one that's already on another axis swaps the two.
+The total is shown on a linear scale by default (`logTotal=TRUE` switches to log10(total + 1)). Numeric parameters that span several orders of magnitude, such as the rates, get a log axis with 0 one step below the smallest positive value. A parameter can sit on one axis only: choosing one that's already on another axis swaps the two.
 
 **Why contour lines are open segments:** each cell is one parameter combination, and the lines are drawn between cell centres. A line ends where it meets the outermost centres, so it stops half a cell short of the plot's edge, and it is cut wherever a cell has no finished runs. A line closes into a loop only when the total peaks or dips inside the grid. Over a grid of 6 rate values the total usually rises steadily in one direction, so most lines run from one side to another. Each piece carries its own value label.
 
@@ -244,7 +244,7 @@ Rscript ana_contour.r step=10 cores=4
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
 | `out` | `../res` | Output folder |
 | `step` | `5` | Generation step of the generation slider in the interactive plot |
-| `logTotal` | `TRUE` | Show the total on log10(total + 1); `FALSE` for the raw total |
+| `logTotal` | `FALSE` | Show the raw (linear) total; `TRUE` for log10(total + 1) |
 | `cores` | `$LSB_DJOB_NUMPROC`, else 1 | Parallel workers for reading files |
 
 Outputs, in `res/`:

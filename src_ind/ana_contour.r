@@ -18,7 +18,7 @@
 #       logs=../work            simulation logs; searched for the "simulation completed" line of each run
 #       out=../res              output folder
 #       step=5                  generation step of the slider in the interactive plot
-#       logTotal=TRUE           contour lines on log10(total + 1) instead of the raw total
+#       logTotal=FALSE          contour lines on the raw (linear) total; TRUE for log10(total + 1)
 #       cores=$LSB_DJOB_NUMPROC parallel workers for reading files (1 if unset)
 # out: <out>/ana_contour--<date>.html       standalone interactive plot (plotly.js embedded; email/Slack-ready)
 #      <out>/ana_contour--<date>.pdf        static lattice version: jump x copy rate by recombination rate,
@@ -34,7 +34,7 @@
 
 ##### Settings #####
 opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", out = "../res",
-           step = "5", logTotal = "TRUE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
+           step = "5", logTotal = "FALSE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
 for(a in commandArgs(TRUE)){
   kv = strsplit(a, "=", fixed = TRUE)[[1]]
   if(length(kv) < 2 || !(kv[1] %in% names(opt))){stop("Unknown argument '", a, "'. Use key=value with keys: ", paste(names(opt), collapse = ", "))}
