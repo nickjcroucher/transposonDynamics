@@ -44,7 +44,7 @@ colnames(sim.df) = sim.df.col
 ini.tPn = data.frame(tpn = sample(tPn$ini, sum(geneIn$transposon.titre), replace = T), loc = runif(n = sum(geneIn$transposon.titre), max = .5), host = rep(seq_len(length(geneIn$transposon.titre)), geneIn$transposon.titre), newLoc = NA)
 
 ## 1 Check no essential genes are hit
-g0 = paste0("g", geneIn$gene$locus_tag[which(geneIn$gene$fitness < .01)]) # assume hosts with 1% gene fitness is practically doomed
+g0 = paste0("g", geneIn$gene$locus_tag[which(geneIn$gene$fitness < host.0$essentialGeneMaxFitness)]) # assume hosts with 1% gene fitness is practically doomed
 repeat{
   ini.tPn = tPn.newloc(ini.tPn)
   ini.tPn$gene = tPn.io(ini.tPn$newLoc)$gene %in% g0

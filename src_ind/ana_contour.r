@@ -3,7 +3,7 @@
 # script: ana_contour.r
 # desc: maps of transposon outcomes across a batch of simulations (data/rerun.csv), over every parameter of the
 #       transposon and host templates (size, jumpRate, jumpH1, copyRate, copyH1, copyDir, recom, recomH1, cell,
-#       homologousAutoRecom, hAReomH1, transposonEffect, genotoxic).
+#       essentialGeneMaxFitness, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic, and any other host-table column).
 #       Interactive page: choose the x, y and optional z axis parameters; all other parameters are held at the value
 #       chosen on their slider (numeric) or drop-down list (categorical).
 #       2D: colour = share of hosts with no transposons, contour lines = total transposon count.
@@ -13,7 +13,7 @@
 #     keys (defaults):
 #       data=../data            folder with ana--<rep>_<scenario>.rda files and rerun.csv
 #       rerun=<data>/rerun.csv  runs in the batch: "replicate,scenario" per line, no header
-#       raw=../raw              scenario.csv, *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
+#       raw=../raw              scenario.csv (or scenario.csv.gz, as stored in git), *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
 #       sif=../src/transposondynamics_latest.sif   container the simulations ran in; its /raw tables are compared with raw=
 #       logs=../work            simulation logs; searched for the "simulation completed" line of each run
 #       out=../res              output folder
@@ -30,7 +30,7 @@
 #     holds every generation up to that point; unfinished, missing, unreadable or inconsistent runs are skipped
 #   - "Host population eliminated: gen N"  -> generations N .. max are NA (left out of the replicate means)
 #   - "Transposons eliminated: gen N"      -> generations N .. max have 0 transposons in every host
-# date: 20261207, 20261208, 20261211
+# date: 20261207, 20261208, 20261211, 20261214
 
 ##### Settings #####
 opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", out = "../res",
@@ -58,7 +58,8 @@ f.tpn = f0[grepl("-tpn\\.csv$", f0)]; f.hos = f0[grepl("-host\\.csv$", f0)]
 if(length(f.tpn) != 1 || length(f.hos) != 1){stop("Need exactly one *-tpn.csv and one *-host.csv in ", opt$raw)}
 tpn = read.csv(f.tpn, header = TRUE)
 hos = read.csv(f.hos, header = TRUE)
-sCe = read.csv(file.path(opt$raw, "scenario.csv"), header = TRUE, colClasses = c("character", "integer")) # data row n = scenario n (as in simulate.r)
+f.sce = file.path(opt$raw, "scenario.csv"); if(!file.exists(f.sce)){f.sce = paste0(f.sce, ".gz")} # git stores it gzipped
+sCe = read.csv(f.sce, header = TRUE, colClasses = c("character", "integer")) # data row n = scenario n (as in simulate.r)
 rm(f0)
 if(any(runs$sce > nrow(sCe))){stop("Scenario numbers beyond the end of scenario.csv: ", paste(head(runs$sce[runs$sce > nrow(sCe)]), collapse = ", "))}
 
@@ -74,13 +75,19 @@ row.names(runs) = NULL; rm(t0)
 ## 2) without the container, compare the transposon IDs recorded at generation 0 in a few run files (smallest readable
 ## tPn--*.rda) with scenario.csv; 3) ana files from newer runs carry their own scenario row (sCene), checked per run in section 3.
 tblErr = function(n, eg){stop("The tables in ", normalizePath(opt$raw), " do not match the ones the simulations used (", n, ", e.g. ", eg,
-                              "). Copy raw/template-tpn.csv, raw/template-host.csv and raw/scenario.csv from the repository (the container's copies) into ", opt$raw, ", or point raw= at them.", call. = FALSE)}
-i0 = c(tpn = f.tpn, host = f.hos, scenario = file.path(opt$raw, "scenario.csv")); rm(f.tpn, f.hos)
+                              "). Copy raw/template-tpn.csv, raw/template-host.csv and raw/scenario.csv.gz from the repository (the container unpacks the same file) into ", opt$raw, ", or point raw= at them.", call. = FALSE)}
+i0 = c(tpn = f.tpn, host = f.hos, scenario = f.sce); rm(f.tpn, f.hos)
 if(file.exists(opt$sif) && nzchar(Sys.which("apptainer"))){
   i1 = suppressWarnings(system2("apptainer", c("exec", shQuote(opt$sif), "md5sum", "/raw/template-tpn.csv", "/raw/template-host.csv", "/raw/scenario.csv"), stdout = TRUE, stderr = FALSE))
   i1 = sub(" .*", "", i1)
   if(length(i1) != 3){stop("Could not read the tables inside ", opt$sif, " to check raw=", opt$raw, call. = FALSE)}
-  i2 = unname(tools::md5sum(i0)) != i1
+  i3 = i0
+  if(grepl("\\.gz$", f.sce)){ # the container holds the unpacked csv: compare with the unpacked content
+    i3["scenario"] = tempfile(fileext = ".csv"); i4 = gzfile(f.sce, "rb"); i5 = file(i3["scenario"], "wb")
+    repeat{b = readBin(i4, "raw", 2^24); if(length(b) == 0){break}; writeBin(b, i5)}; close(i4); close(i5); rm(i4, i5, b)
+  }
+  i2 = unname(tools::md5sum(i3)) != i1
+  if(i3["scenario"] != i0["scenario"]){unlink(i3["scenario"])}
   if(any(i2)){tblErr(paste(names(i0)[i2], "table differs from the container's"), paste0(basename(i0[i2][1]), " in raw= vs /raw in ", basename(opt$sif)))}
   cat(date(), ": table check: raw= tables match the container", basename(opt$sif), "\n")
 }else{
@@ -98,10 +105,12 @@ if(file.exists(opt$sif) && nzchar(Sys.which("apptainer"))){
           if(cHk == 0) " only: none readable yet, so raw= is unchecked except for runs whose ana file carries its scenario row" else "", call. = FALSE)
   rm(cHk, bAd)
 }
-rm(list = intersect(ls(), c("i0", "i1", "i2", "k", "e", "rID")))
+rm(list = intersect(ls(), c("i0", "i1", "i2", "i3", "k", "e", "rID", "f.sce")))
 
 ## Parameters other than jump, copy and recombination rates that vary across the batch: one plot per combination
-gV = c("jumpH1", "copyH1", "copyDir", "size", "recomH1", "cell", "homologousAutoRecom", "hAReomH1", "transposonEffect", "genotoxic")
+gV = c("jumpH1", "copyH1", "copyDir", "size", "recomH1", "cell", "essentialGeneMaxFitness", "homologousAutoRecom", "hAReomH1", "transposonEffect", "genotoxic")
+gV = c(gV, setdiff(names(hos), c(gV, "recom"))) # host-table columns added later are parameters too
+gV = intersect(gV, names(runs))                 # older tables lack some columns
 gV = gV[sapply(gV, function(v){length(unique(runs[[v]])) > 1})]
 runs$group = if(length(gV) > 0){apply(runs[, gV, drop = FALSE], 1, function(x){paste(gV, trimws(x), sep = " = ", collapse = "; ")})}else{"all runs"}
 cat(date(), ":", nrow(runs), "runs;", length(unique(runs$group)), "parameter group(s):", if(length(gV)) paste(gV, collapse = ", ") else "none", "\n")
@@ -186,11 +195,13 @@ rm(aNa, nG, k)
 ##### 4 Replicate means per parameter combination and generation #####
 ## Every parameter of the transposon and host templates; each run's values come from its scenario
 pAr = c("size", "jumpRate", "jumpH1", "copyRate", "copyH1", "copyDir",
-        "recom", "recomH1", "cell", "homologousAutoRecom", "hAReomH1", "transposonEffect", "genotoxic")
+        "recom", "recomH1", "cell", "essentialGeneMaxFitness", "homologousAutoRecom", "hAReomH1", "transposonEffect", "genotoxic")
+pAr = intersect(c(pAr, names(hos)), names(runs)) # older tables lack some columns; newer host columns are included
 pLab = c(size = "Transposon size", jumpRate = "Transposon jump rate", jumpH1 = "Jump-rate model", copyRate = "Transposon copy rate",
          copyH1 = "Copy-rate model", copyDir = "Copy direction", recom = "Gene recombination rate", recomH1 = "Recombination model",
-         cell = "Cell type", homologousAutoRecom = "Homologous repair probability", hAReomH1 = "Repair-rate model",
+         cell = "Cell type", essentialGeneMaxFitness = "Essential-gene fitness cut-off", homologousAutoRecom = "Homologous repair probability", hAReomH1 = "Repair-rate model",
          transposonEffect = "Transposon size effect", genotoxic = "Genotoxic events")
+pLab = c(pLab, setNames(setdiff(pAr, names(pLab)), setdiff(pAr, names(pLab)))) # unlabelled new columns: their own name
 u = runs[use,]
 key = do.call(paste, c(u[pAr], sep = "|"))
 nRun = rowsum(rep(1, nrow(u)), key)[, 1]
@@ -227,7 +238,7 @@ d = long[long$generation == G - 1,]
 d$xi = match(d$jumpRate, xV); d$yi = match(d$copyRate, yV); d$zt = zT(d$totalTransposons)
 d$panel = factor(paste("recombination rate", axLab(d$recom)), levels = paste("recombination rate", axLab(rV)))
 pdf(paste0(oUt, ".pdf"), width = 11, height = 8.5)
-for(g in grp){
+for(g in intersect(grp, d$group[!is.na(d$transposonFreeHosts)])){ # groups without a finished run have nothing to draw
   dg = d[d$group == g,]
   print(levelplot(transposonFreeHosts ~ xi * yi | panel, data = dg, at = seq(0, 1, .05), col.regions = hcl.colors(25, "viridis", alpha = .5),
     xlab = "Transposon jump rate", ylab = "Transposon copy rate", as.table = TRUE,

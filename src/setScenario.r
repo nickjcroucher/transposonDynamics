@@ -3,7 +3,7 @@
 # script: setScenario.r
 # desc: set scenario into a csv file
 # in: Rscript setScenario.r
-# out: raw/scenario.csv
+# out: raw/scenario.csv (local) and raw/scenario.csv.gz (tracked in git)
 # arg: 0
 # date: 20260707,20260721
 
@@ -51,6 +51,7 @@ rEcom = c(10^-(1:5),0)
 rEcH1 = c("switch", "homeostatic")
 pAr = list(
   cell = c("haploid", "diploid"),
+  essentialGeneMaxFitness = c(0, .01, .1),
   homologousAutoRecom = (seq_len(11)-1)/10,
   hAReomH1 = c("fixed", "evolving"),
   transposonEffect = c(T,F),
@@ -69,12 +70,13 @@ if(pRt>0){write.csv(a0, "../raw/template-host.csv", row.names = F, quote = F)}
 ##### Set overall scenario to do simulation #####
 cat(date(),": set scenario table\n")
 sCe = data.frame(transposon = a$uniqID, host = rep(row.names(a0), each = nrow(a)))
-if(pRt>0){write.csv(sCe, "../raw/scenario.csv", row.names = F, quote = F)}
+if(pRt>0){write.csv(sCe, "../raw/scenario.csv", row.names = F, quote = F) # plain copy for local runs (git-ignored: over GitHub's 100 MB limit)
+  system2("gzip", c("-9", "-n", "-k", "-f", "../raw/scenario.csv"))} # raw/scenario.csv.gz is the tracked copy; the Docker build unpacks it
 
 ##### f: Set rerun scenarios #####
-sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 0, rH = "switch", cT = "haploid", hAR = 0, hH = "fixed", tE = FALSE, gT = 0, tpn = a, host = a0, sce = sCe){
+sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 0, rH = "switch", cT = "haploid", eSs = .1, hAR = 0, hH = "fixed", tE = FALSE, gT = 0, tpn = a, host = a0, sce = sCe){
   tpn = tpn$uniqID[which(tpn$jumpRate %in% jp & tpn$jumpH1 %in% jH & tpn$copyRate %in% cp & tpn$copyH1 %in% cH & tpn$copyDir %in% cD)]
-  host = row.names(host)[which(a0$recom %in% rc & a0$recomH1 %in% rH & a0$cell %in% cT & a0$homologousAutoRecom %in% hAR & a0$hAReomH1 %in% hH & a0$transposonEffect %in% tE & a0$genotoxic %in% gT)]
+  host = row.names(host)[which(a0$recom %in% rc & a0$recomH1 %in% rH & a0$cell %in% cT & a0$essentialGeneMaxFitness %in% eSs & a0$homologousAutoRecom %in% hAR & a0$hAReomH1 %in% hH & a0$transposonEffect %in% tE & a0$genotoxic %in% gT)]
   x = which(sce$transposon %in% tpn & sce$host %in% host)
   x = as.data.frame(cbind(rep(seq_len(10), each = length(x)), x))
   return(x)
@@ -85,5 +87,5 @@ sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 
 # res = as.data.frame(cbind(rep(seq_len(10), each = length(res)), res))
 
 ##### Set scenarios #####
-res = sceSet(jp = unique(a$jumpRate), jH = "evolving", cp = unique(a$copyRate), cH = "evolving", rc = unique(a0$recom), cT = "haploid", hAR = c(0, .5, 1), hH = "evolving")
-if(pRt>0){write.table(unique(res), "../data/rerun-hap-evo.csv", sep = ",", row.names = F, col.names = F, quote = F)}
+res = sceSet(jp = unique(a$jumpRate), jH = unique(a$jumpH1), cp = unique(a$copyRate), cH = unique(a$copyH1), rc = unique(a0$recom), cT = "haploid", eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = unique(a0$hAReomH1))
+if(pRt>0){write.table(unique(res), "../data/rerun-hap.csv", sep = ",", row.names = F, col.names = F, quote = F)}

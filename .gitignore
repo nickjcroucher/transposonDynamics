@@ -13,3 +13,6 @@ ncbi_datase*
 *.tsv
 *.aa
 satay
+
+# 143 MB, over GitHub's 100 MB limit: git tracks raw/scenario.csv.gz; Docker build and CI unpack it
+raw/scenario.csv

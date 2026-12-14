@@ -180,8 +180,8 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 ### Scenario tables (made by `setScenario.r`)
 
 - **`raw/template-tpn.csv`** has one row per transposon type: `gene, location, generation, valid, uniqID, size, jumpRate, jumpH1, copyRate, copyH1, copyDir`. `jumpH1` and `copyH1` are `fixed`, `charlesworth` or `evolving`. `copyDir` is `both`, `terminus` or `origin`.
-- **`raw/template-host.csv`** has one row per host type: `recom, recomH1, cell, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic`. `genotoxic` is the number of genotoxic events in a run.
-- **`raw/scenario.csv`** has `transposon, host` columns: transposon `uniqID`s (`;`-separated for several) and a host-template row number.
+- **`raw/template-host.csv`** has one row per host type: `recom, recomH1, cell, essentialGeneMaxFitness, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic`. `essentialGeneMaxFitness` is the gene-fitness cut-off below which a gene counts as essential (no starting transposon lands in it). `genotoxic` is the number of genotoxic events in a run.
+- **`raw/scenario.csv`** has `transposon, host` columns: transposon `uniqID`s (`;`-separated for several) and a host-template row number. At 143 MB it is over GitHub's 100 MB file limit, so git tracks `raw/scenario.csv.gz` and ignores the plain file. `setScenario.r` writes both. The Docker image build and the test workflow unpack the `.gz`, so the container's `/raw/scenario.csv` is the plain csv. After cloning, unpack it for local runs with `gunzip -k raw/scenario.csv.gz`.
 
 `func.r` picks the files ending in `-tpn.csv` and `-host.csv` from `raw/`, so keep exactly one of each there.
 
@@ -209,7 +209,7 @@ The console log ends with `simulation completed`, preceded by `Transposons elimi
 
 ## Batch analysis: contour maps
 
-`src_ind/ana_contour.r` maps the outcome of every run listed in `data/rerun.csv` over all 13 parameters of the transposon and host templates: `size`, `jumpRate`, `jumpH1`, `copyRate`, `copyH1`, `copyDir`, `recom`, `recomH1`, `cell`, `homologousAutoRecom`, `hAReomH1`, `transposonEffect` and `genotoxic`. Values are means over finished replicates, and it can run while the batch is still going.
+`src_ind/ana_contour.r` maps the outcome of every run listed in `data/rerun.csv` over every parameter of the transposon and host templates: `size`, `jumpRate`, `jumpH1`, `copyRate`, `copyH1`, `copyDir`, `recom`, `recomH1`, `cell`, `essentialGeneMaxFitness`, `homologousAutoRecom`, `hAReomH1`, `transposonEffect`, `genotoxic`, and any column added to the host template later (older tables without a column still work). Values are means over finished replicates, and it can run while the batch is still going.
 
 The interactive page has three drop-down lists above the plot:
 
@@ -248,7 +248,7 @@ Rscript ana_contour.r step=10 cores=4
 |---|---|---|
 | `data` | `../data` | Folder with the `ana--<rep>_<scenario>.rda` files |
 | `rerun` | `<data>/rerun.csv` | Runs in the batch |
-| `raw` | `../raw` | `scenario.csv` and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
+| `raw` | `../raw` | `scenario.csv` (or `scenario.csv.gz`) and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
 | `sif` | `../src/transposondynamics_latest.sif` | Container the simulations ran in; its `/raw` tables are compared with `raw` |
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
 | `out` | `../res` | Output folder |
@@ -271,7 +271,7 @@ Outputs, in `res/`:
 2. **Run-file check (no container):** it compares the transposon IDs recorded at generation 0 in up to 5 of the smallest readable `tPn--*.rda` files with what `scenario.csv` says. This can't see a change that touches only host parameters, and it checks nothing if none of the files are readable yet. A warning says so.
 3. **Per-run check:** `ana` files from runs made since this change carry their scenario row (`sCene`, plus `tPn.0` and `host.0`). Every such run is compared with `scenario.csv`.
 
-To fix a mismatch, copy `raw/template-tpn.csv`, `raw/template-host.csv` and `raw/scenario.csv` from the repository into the folder `raw=` points at. No simulation needs re-running.
+To fix a mismatch, copy `raw/template-tpn.csv`, `raw/template-host.csv` and `raw/scenario.csv.gz` from the repository into the folder `raw=` points at. No simulation needs re-running.
 
 Which runs count:
 
@@ -441,7 +441,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/simulate.r` | The model (one run per call) |
 | `src/func.r` | Model functions: input parsing, genome table, transposon notation, relocation, overlap checks, recombination hotspots |
 | `src/sim_summary.r`, `src/func_analysis.r` | Per-run plots and summaries |
-| `src/setScenario.r` | Builds the transposon and host templates, `scenario.csv` and `data/rerun.csv` |
+| `src/setScenario.r` | Builds the transposon and host templates, `scenario.csv` (+ `.gz`) and the run lists in `data/` |
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
