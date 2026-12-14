@@ -11,6 +11,7 @@ argv = (commandArgs(T))
 if(length(argv) < 2){argv=c("../raw/input.csv", "../data/tnseq.csv")}
 
 source("func.r")
+host.0 = host.0[which(host.0$cell=="haploid")[1],] # tnseq.csv is S. pneumoniae D39 (the haploid reference genome)
 # library(glmmTMB)
 inFile = gIn()
 

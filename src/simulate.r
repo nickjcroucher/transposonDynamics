@@ -16,13 +16,15 @@ plotEvery = 5 # run sim_summary.r every n generations (plus once when the simula
 cat(date(),": set environment",argv[3],"-",argv[5],"\n")
 source("func.r")
 set.seed(read.csv(argv[2], header = F)[,1][as.numeric(argv[3])])
-geneIn = gIn()
-recomG = geneIn$gene$locus_tag[!is.na(geneIn$gene$recombination)]
-rG = unique(substr(recomG, 2, nchar(recomG)))
 
 sCene = read.csv(argv[4], header = FALSE, skip = as.numeric(argv[5]), nrows = 1, col.names = c("transposon", "host"), colClasses = c("character", "integer"), na.strings = "")
 tPn.0 = tPn.0[which(tPn.0$uniqID %in% strsplit(sCene$transposon, ";")[[1]]),] # allow multiple transposons in simulation
 host.0 = host.0[unique(sCene$host),]
+
+geneIn = gIn()
+recomG = geneIn$gene$locus_tag[!is.na(geneIn$gene$recombination)]
+rG = unique(substr(recomG, 2, nchar(recomG)))
+
 gEn.max = xIn("host organism constant generation number")
 perturbGen = ceiling(rev(seq(1, gEn.max, gEn.max/(host.0$genotoxic+1))))-1
 perturbGen[perturbGen==0] = gEn.max + 1 # a numeric placeholder that can never achieve

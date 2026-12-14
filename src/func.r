@@ -28,8 +28,8 @@ xIn = function(x, ref = pMs){
 
 ##### Reorganize GFF file #####
 gffClean = function(fLst = f.all){
-  gffs = grep("gff$", fLst, value = TRUE); hit = gffs[grepl(strsplit(xIn("ref genome"), "[.]")[[1]][1], basename(gffs), fixed = TRUE)]
-  if(length(hit) != 1){stop("expected one GFF named after ", xIn("ref genome"), "; found ", length(hit))}
+  gffs = grep("gff$", fLst, value = TRUE); hit = gffs[grepl(strsplit(xIn(paste0("ref genome ",host.0$cell)), "[.]")[[1]][1], basename(gffs), fixed = TRUE)]
+  if(length(hit) != 1){stop("expected one GFF named after ", xIn(paste0("ref genome ",host.0$cell)), "; found ", length(hit))}
   gFf = read.table(hit, sep = "\t", header = F, quote = "")
   colnames(gFf) = c("seqname","source","type","start","end","score","strand","phase","attributes")
   x = strsplit(gFf$attributes, ";")
@@ -47,9 +47,16 @@ gffClean = function(fLst = f.all){
 
 ##### Gene details input #####
 gIn = function(){
-  gFf = unique(gffClean()[,c("locus_tag","type","start","end")])
-  gEnome = as.numeric(gFf[which(gFf$type=="region")[1],-(1:2)])
-  gFf = unique(gFf[which(gFf$type!="region" & !is.na(gFf$locus_tag)),-2])
+  gFf = unique(gffClean()[,c("seqname","locus_tag","type","start","end")])
+  ## Chromosomes laid end to end (multi-chromosome genomes, e.g. yeast; no change for one chromosome)
+  cHr = gFf[which(gFf$type=="region" & !duplicated(gFf$seqname)),]
+  cHr$offset = cumsum(c(0, cHr$end[-nrow(cHr)]))
+  gFf$start = gFf$start + cHr$offset[match(gFf$seqname, cHr$seqname)]; gFf$end = gFf$end + cHr$offset[match(gFf$seqname, cHr$seqname)]
+  gEnome = c(1, sum(cHr$end))
+  gFf = gFf[which(gFf$type!="region" & !is.na(gFf$locus_tag)),]
+  ## One row per locus tag (spliced genes have several exon/CDS rows)
+  gFf = merge(aggregate(start ~ locus_tag, gFf, min), aggregate(end ~ locus_tag, gFf, max))
+  gFf = gFf[order(gFf$start, gFf$end),]
 
   ## Gene lengths: [inter1]->[gene1]->[inter2]->[gene2]...
   gFf$length = gFf$end - (gFf$start - 1)
@@ -69,7 +76,7 @@ gIn = function(){
   }
 
   ## Gene recombination machinery
-  gFf$recombination = gFf$locus_tag %in% strsplit(xIn("genes for recombination mechanism"), ";")[[1]]
+  gFf$recombination = gFf$locus_tag %in% strsplit(xIn(paste0("genes for recombination mechanism ", host.0$cell)), ";")[[1]]
 
   ## Diploid chromosome in cell
   gFf = rbind(gFf, gFf)

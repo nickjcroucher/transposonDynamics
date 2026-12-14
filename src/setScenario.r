@@ -87,5 +87,5 @@ sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 
 # res = as.data.frame(cbind(rep(seq_len(10), each = length(res)), res))
 
 ##### Set scenarios #####
-res = sceSet(jp = unique(a$jumpRate), jH = unique(a$jumpH1), cp = unique(a$copyRate), cH = unique(a$copyH1), rc = unique(a0$recom), cT = "haploid", eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = unique(a0$hAReomH1))
-if(pRt>0){write.table(unique(res), "../data/rerun-hap.csv", sep = ",", row.names = F, col.names = F, quote = F)}
+res = sceSet(jp = unique(a$jumpRate), jH = unique(a$jumpH1), cp = unique(a$copyRate), cH = unique(a$copyH1), rc = unique(a0$recom), cT = unique(a0$cell), eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = unique(a0$hAReomH1))
+if(pRt>0){write.table(unique(res), "../data/rerun.csv", sep = ",", row.names = F, col.names = F, quote = F)}
