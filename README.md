@@ -50,11 +50,11 @@ apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif
 
 On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
 
-For large batches, `src_ind/tpnMassRun.nf` (Nextflow) does the same with one LSF job per run. It keeps at most 9,999 jobs queued (running plus pending) and submits a new one as each finishes. Each job uses absolute paths and checks that it can see the project folder, so a node that starts it in `/tmp` makes it fail and be retried, not lost. A run that fails every attempt (`--retries`, default 2) is written to `data/rerun_failed.csv`, ready to resubmit. Run it from `src_ind/` as its own long job; `src_ind/nextflow.config` sets the queue cap and is read automatically:
+For large batches, `src_ind/tpnMassRun.nf` (Nextflow) does the same with one LSF job per run. It keeps at most 9,999 jobs queued (running plus pending) and submits a new one as each finishes. Each job uses absolute paths and checks that it can see the project folder, so a node that starts it in `/tmp` makes it fail and be retried, not lost. A run that fails every attempt (`--retries`, default 2) is written to `data/rerun_failed.csv`, ready to resubmit. Run it from `src_ind/` as its own long job, in `basement` (no run-time limit: a batch of hundreds of thousands of runs outlasts `week`'s 7 days); `src_ind/nextflow.config` sets the queue cap and is read automatically:
 
 ```bash
 module load nextflow/25.10.4
-bsub -q week -G ph17g -M 4000 -R "select[mem>4000] rusage[mem=4000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e "NXF_OPTS='-Xms1g -Xmx3g' nextflow run tpnMassRun.nf -resume"
+bsub -q basement -G ph17g -M 8000 -R "select[mem>8000] rusage[mem=8000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e "NXF_OPTS='-Xms1g -Xmx6g' nextflow run tpnMassRun.nf -resume"
 ```
 
 Each run's log is `work/pj02-nf-<replicate>_<scenario>.log`, which `ana_contour.r` reads. If the driver job stops, the same command resumes without rerunning finished runs. Options: `--rerun` (run list, default `data/rerun.csv`), `--pull false` (keep the current container), `--queue`, `--mem`, `--retries`, `--exclude 'node-a node-b'` (hosts to avoid).

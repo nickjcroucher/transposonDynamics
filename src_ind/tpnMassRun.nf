@@ -6,8 +6,8 @@
 //       Replaces sangerHPC.sh + sangerHPC_child.sh (one 'tdy[1-N]' job array) for batches larger than an LSF array.
 // in:  from src_ind/ on farm22 (the settings in src_ind/nextflow.config are read automatically):
 //        module load nextflow/25.10.4
-//        bsub -q week -G ph17g -M 4000 -R "select[mem>4000] rusage[mem=4000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e \
-//             "NXF_OPTS='-Xms1g -Xmx3g' nextflow run tpnMassRun.nf -resume"
+//        bsub -q basement -G ph17g -M 8000 -R "select[mem>8000] rusage[mem=8000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e \
+//             "NXF_OPTS='-Xms1g -Xmx6g' nextflow run tpnMassRun.nf -resume"
 //      options (--name value): --rerun ../data/rerun.csv   runs, "replicate,scenario" per line, no header
 //                              --pull true                 pull the container and remake data/<ref>-gFitness.csv first (as sangerHPC.sh)
 //                              --queue week  --mem 8000  --group ph17g   LSF queue, memory (MB) and user group per run
