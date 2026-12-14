@@ -16,25 +16,29 @@ The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene f
 
 ## Quick start
 
-Run everything from `src/`: the scripts use paths relative to it (`../raw`, `../data`).
+The model runs inside the Apptainer image built from this repository. The image holds the model scripts (`/src`) and the scenario tables (`/raw`); your project's `data/` folder is mounted into it as `/data` and receives the results. Pull the image into `src/`, make the gene-fitness table once, then run from `src/`:
 
 ```bash
 cd src
-Rscript simulate.r ../raw/input.csv ../raw/seed.csv 1 ../raw/scenario.csv 513218
+apptainer pull --force transposondynamics_latest.sif docker://ghcr.io/nickjcroucher/transposondynamics:latest
+apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv
+apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif Rscript simulate.r ../data/input.csv ../raw/seed.csv 1 ../raw/scenario.csv 513218
 ```
+
+Paths in the `simulate.r` arguments are as seen inside the container: `../data` is your `data/` folder, `../raw` is the image's own copy of the tables.
 
 | Argument | Meaning |
 |---|---|
-| 1 | Run parameters (`raw/input.csv`) |
-| 2 | Seed list, one integer per line, no header (`raw/seed.csv`) |
+| 1 | Run parameters (`data/input.csv`) |
+| 2 | Seed list, one integer per line, no header (`/raw/seed.csv` in the image) |
 | 3 | Seed index: which line of the seed list to use |
-| 4 | Scenario table (`raw/scenario.csv`) |
+| 4 | Scenario table (`/raw/scenario.csv` in the image) |
 | 5 | Scenario number: the data row of the scenario table (header excluded) |
 
-To run a batch, put one `seed index,scenario number` pair per line (no header) in `data/rerun.csv`. Then call `simMaster.sh` with a line number of that file:
+To run a batch, put one `seed index,scenario number` pair per line (no header) in `data/rerun.csv`. Then run `simMaster.sh` in the container with a line number of that file:
 
 ```bash
-bash simMaster.sh ../raw/input.csv ../raw/seed.csv ../raw/scenario.csv 1
+apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif bash simMaster.sh ../data/input.csv ../raw/seed.csv ../raw/scenario.csv 1
 ```
 
 On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
@@ -70,12 +74,6 @@ project/
 └── work/                               job logs
 ```
 
-One run by hand, from `src/` (line 1 of `data/rerun.csv`; `../raw` is the container's copy):
-
-```bash
-apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif bash simMaster.sh ../data/input.csv ../raw/seed.csv ../raw/scenario.csv 1
-```
-
 Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana--<seed>_<scenario>.rda` (summary) and `data/ana--<seed>-<scenario>.pdf` (plots), and its log goes to `work/`.
 
 **`ana_contour.sh` pipeline:** `ana_contour.r` runs outside the container, so it needs its own copy of the scenario tables in `raw/`. It checks them against the image's `/raw`, since scenario numbers mean nothing without the tables the runs used.
@@ -100,11 +98,11 @@ project/
 
 ### Requirements
 
-- R ≥ 4.3 with `beeswarm`; the tests also need `testthat` (≥ 3.0.0) and `withr`. `env.yaml` and the `Dockerfile` build the same environment (`ghcr.io/nickjcroucher/transposondynamics`).
+- Apptainer (or Docker) to run the image `ghcr.io/nickjcroucher/transposondynamics`, which `env.yaml` and the `Dockerfile` build with R and every package the model needs. R itself is needed outside the image only for the analyses in `src_ind/` and the tests (`testthat` ≥ 3.0.0 and `withr`).
 - Internet access: `func.r` and `func_analysis.r` source helper scripts (`eta.r`, `colour.r`) from GitHub at start-up.
 - `data/<accession>.gff`, made by `ref_genome_prep.sh` (needs NCBI `datasets`).
 - `data/gFitness.csv`, made by `gFitness.r` from Tn-seq counts (`data/tnseq.csv`).
-- `raw/template-tpn.csv`, `raw/template-host.csv` and `raw/scenario.csv`, made by `setScenario.r`.
+- The scenario tables (`raw/template-tpn.csv`, `raw/template-host.csv`, `raw/scenario.csv.gz`, made by `setScenario.r`) are built into the image; a change to them reaches the simulations only through a new image.
 
 ## How the model works
 
