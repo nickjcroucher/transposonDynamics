@@ -48,6 +48,60 @@ bsub -q week -G ph17g -M 4000 -R "select[mem>4000] rusage[mem=4000]" -o ../work/
 
 Each run's log is `work/pj02-nf-<replicate>_<scenario>.log`, which `ana_contour.r` reads. If the driver job stops, the same command resumes without rerunning finished runs. Options: `--rerun` (run list, default `data/rerun.csv`), `--pull false` (keep the current container), `--queue`, `--mem`, `--retries`, `--exclude 'node-a node-b'` (hosts to avoid).
 
+### Minimal directory layout
+
+Every script finds its files through paths relative to its own folder (`../raw`, `../data`, `../work`, `../res`), so these folders must sit side by side under one project folder.
+
+**Running the model directly (laptop):**
+
+```text
+project/
+├── src/                        run from here
+│   ├── simulate.r              the model
+│   ├── func.r                  model functions (sourced by simulate.r)
+│   ├── sim_summary.r           per-run plots and ana file (sourced every 5 generations)
+│   ├── func_analysis.r         plotting functions (sourced by sim_summary.r)
+│   └── simMaster.sh            batch: runs line N of data/rerun.csv
+├── raw/
+│   ├── input.csv               run parameters; its "gene fitness" row points to ../data/gFitness.csv
+│   ├── seed.csv                seed list
+│   ├── scenario.csv            unpack first: gunzip -k raw/scenario.csv.gz
+│   ├── template-tpn.csv        exactly one *-tpn.csv and one *-host.csv in raw/
+│   └── template-host.csv
+└── data/
+    ├── GCA_000014365.gff       reference genome, from ref_genome_prep.sh
+    ├── gFitness.csv            gene fitness, from gFitness.r
+    └── rerun.csv               batch only: "seed index,scenario number" per line
+```
+
+Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana--<seed>_<scenario>.rda` (summary) and `data/ana--<seed>-<scenario>.pdf` (plots).
+
+**Farm22 batch and `ana_contour.sh`:** the jobs run `simulate.r` and the `src/` scripts inside the container, which holds its own `src/` and `raw/` (built from this repository). Only `data/` is mounted into it. `ana_contour.r` runs outside the container and reads the project's `raw/` copy, which must match the container's (it checks).
+
+```text
+project/
+├── src/
+│   ├── transposondynamics_latest.sif   container (sangerHPC.sh pulls it; ana_contour.r checks raw/ against it)
+│   ├── sangerHPC.sh                    job-array submission (bsub < sangerHPC.sh)
+│   └── sangerHPC_child.sh              one array task
+├── src_ind/
+│   ├── tpnMassRun.nf, nextflow.config  alternative to sangerHPC.sh for large batches
+│   ├── ana_contour.sh                  bsub < ana_contour.sh
+│   └── ana_contour.r
+├── raw/                        for ana_contour.r only
+│   ├── scenario.csv.gz         or the unpacked scenario.csv
+│   ├── template-tpn.csv
+│   └── template-host.csv
+├── data/
+│   ├── input.csv               run parameters (sangerHPC_child.sh reads data/, not raw/)
+│   ├── tnseq.csv               Tn-seq counts; sangerHPC.sh remakes gFitness.csv from it
+│   ├── GCA_000014365.gff
+│   ├── rerun.csv               the batch: one array task (or Nextflow job) per line
+│   └── ana--*.rda, tPn--*.rda  written by the runs; read by ana_contour.r
+├── work/                       job logs; ana_contour.r finds each run's "simulation completed" line here
+└── res/                        ana_contour.r output (created by ana_contour.sh)
+```
+
 ### Requirements
 
 - R ≥ 4.3 with `beeswarm`; the tests also need `testthat` (≥ 3.0.0) and `withr`. `env.yaml` and the `Dockerfile` build the same environment (`ghcr.io/nickjcroucher/transposondynamics`).
