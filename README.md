@@ -39,6 +39,15 @@ bash simMaster.sh ../raw/input.csv ../raw/seed.csv ../raw/scenario.csv 1
 
 On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
 
+For large batches, `src_ind/tpnMassRun.nf` (Nextflow) does the same with one LSF job per run. It keeps at most 9,999 jobs queued (running plus pending) and submits a new one as each finishes. Each job uses absolute paths and checks that it can see the project folder, so a node that starts it in `/tmp` makes it fail and be retried, not lost. A run that fails every attempt (`--retries`, default 2) is written to `data/rerun_failed.csv`, ready to resubmit. Run it from `src_ind/` as its own long job; `src_ind/nextflow.config` sets the queue cap and is read automatically:
+
+```bash
+module load nextflow/25.10.4
+bsub -q week -G ph17g -M 4000 -R "select[mem>4000] rusage[mem=4000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e "NXF_OPTS='-Xms1g -Xmx3g' nextflow run tpnMassRun.nf -resume"
+```
+
+Each run's log is `work/pj02-nf-<replicate>_<scenario>.log`, which `ana_contour.r` reads. If the driver job stops, the same command resumes without rerunning finished runs. Options: `--rerun` (run list, default `data/rerun.csv`), `--pull false` (keep the current container), `--queue`, `--mem`, `--retries`, `--exclude 'node-a node-b'` (hosts to avoid).
+
 ### Requirements
 
 - R ≥ 4.3 with `beeswarm`; the tests also need `testthat` (≥ 3.0.0) and `withr`. `env.yaml` and the `Dockerfile` build the same environment (`ghcr.io/nickjcroucher/transposondynamics`).
@@ -436,7 +445,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | Analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` (SATAY yeast data) |
+| `src_ind/` | `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver, at most 9,999 jobs queued), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` (SATAY yeast data) |
 | `src_ind/p_f_fig_pipeline.r`, `src_ind/p_f_fig_pipeline_SI.r` | Publication figures of the TraDIS2counts pipeline and the model: main text (`res/fig_pipeline.{pdf,png}`) and Supplementary Information (`res/fig_pipeline_SI.{pdf,png}`). Run from `src_ind/`: `Rscript p_f_fig_pipeline.r [outDir]` |
 | `src_ind/p_f_20260904_tpnEqm.r`, `src_ind/p_f_20260904_tpnEqm-comHist.r` | Recombination-machinery genes hit by transposons per generation, and how surviving and eliminated populations compare |
 | `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |
