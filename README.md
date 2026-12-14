@@ -54,47 +54,37 @@ Each run's log is `work/pj02-nf-<replicate>_<scenario>.log`, which `ana_contour.
 
 ### Minimal directory layout
 
-The model runs inside the Apptainer image (`transposondynamics_latest.sif`, pulled from `ghcr.io/nickjcroucher/transposondynamics`). The image holds the model scripts (`/src`) and the scenario tables (`/raw`, built from this repository), so a simulation needs only the image and a `data/` folder, which is mounted into the container as `/data`. The scripts find their files through paths relative to their own folder (`../data`, `../work`, `../res`, `../raw`), so these folders sit side by side under one project folder.
+The model runs inside the Apptainer image (`transposondynamics_latest.sif`, pulled from `ghcr.io/nickjcroucher/transposondynamics`). The image holds the model scripts (`/src`) and the scenario tables (`/raw`, built from this repository), so a simulation needs only the image and a `data/` folder, which is mounted into the container as `/data`. `ana_contour.r` runs outside the container, so it needs its own copy of the scenario tables in `raw/`; it checks them against the image's `/raw`, since scenario numbers mean nothing without the tables the runs used. The scripts find their files through paths relative to their own folder (`../data`, `../work`, `../res`, `../raw`), so these folders sit side by side under one project folder.
 
-**Simulation pipeline** (`sangerHPC.sh`, or `tpnMassRun.nf` for large batches):
-
-```text
-project/
-├── src/
-│   ├── transposondynamics_latest.sif   the model: scripts in /src, tables in /raw (sangerHPC.sh pulls it)
-│   ├── sangerHPC.sh                    job-array submission: bsub < sangerHPC.sh
-│   └── sangerHPC_child.sh              one array task
-├── src_ind/                            only for the Nextflow driver
-│   └── tpnMassRun.nf, nextflow.config
-├── data/                               mounted as /data
-│   ├── input.csv                       run parameters
-│   ├── tnseq.csv                       Tn-seq counts; sangerHPC.sh remakes gFitness.csv from it
-│   ├── GCA_000014365.gff               reference genome, from ref_genome_prep.sh
-│   └── rerun.csv                       the batch: "seed index,scenario number" per line
-└── work/                               job logs
-```
-
-Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana--<seed>_<scenario>.rda` (summary) and `data/ana--<seed>-<scenario>.pdf` (plots), and its log goes to `work/`.
-
-**`ana_contour.sh` pipeline:** `ana_contour.r` runs outside the container, so it needs its own copy of the scenario tables in `raw/`. It checks them against the image's `/raw`, since scenario numbers mean nothing without the tables the runs used.
+The two pipelines normally run one after the other in the same project folder: the simulations (`sangerHPC.sh`, or `tpnMassRun.nf` for large batches), then the contour maps (`ana_contour.sh`). Tags show which one uses each item: **[sim]** simulation, **[ana]** `ana_contour.sh`.
 
 ```text
 project/
 ├── src/
-│   └── transposondynamics_latest.sif   checked against raw/ (needs apptainer)
+│   ├── transposondynamics_latest.sif   [sim, ana] the model: scripts in /src, tables in /raw (sangerHPC.sh pulls it);
+│   │                                              ana_contour.r checks raw/ against it (needs apptainer)
+│   ├── sangerHPC.sh                    [sim] job-array submission: bsub < sangerHPC.sh
+│   └── sangerHPC_child.sh              [sim] one array task
 ├── src_ind/
-│   ├── ana_contour.sh                  bsub < ana_contour.sh
-│   └── ana_contour.r
-├── raw/                                from this repository, same version as the image
+│   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver, instead of sangerHPC.sh for large batches
+│   ├── ana_contour.sh                  [ana] bsub < ana_contour.sh
+│   └── ana_contour.r                   [ana]
+├── raw/                                [ana] from this repository, same version as the image (the simulations use the image's /raw)
 │   ├── scenario.csv.gz                 (or the unpacked scenario.csv)
 │   ├── template-tpn.csv
 │   └── template-host.csv
-├── data/
-│   ├── rerun.csv                       the runs to map
-│   └── ana--*.rda                      run summaries (tPn--*.rda are used for the table check when there is no image)
-├── work/                               job logs: each run's "simulation completed" line
-└── res/                                output, created by ana_contour.sh
+├── data/                               [sim] mounted as /data
+│   ├── input.csv                       [sim] run parameters
+│   ├── tnseq.csv                       [sim] Tn-seq counts; sangerHPC.sh remakes gFitness.csv from it
+│   ├── GCA_000014365.gff               [sim] reference genome, from ref_genome_prep.sh
+│   ├── rerun.csv                       [sim, ana] the batch: "seed index,scenario number" per line; the runs to map
+│   └── ana--*.rda, tPn--*.rda          [sim → ana] written by the runs; ana_contour.r reads the ana files (and a few
+│                                                   tPn files for the table check when there is no image)
+├── work/                               [sim → ana] job logs; ana_contour.r finds each run's "simulation completed" line here
+└── res/                                [ana] output, created by ana_contour.sh
 ```
+
+Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana--<seed>_<scenario>.rda` (summary) and `data/ana--<seed>-<scenario>.pdf` (plots), and its log goes to `work/`.
 
 ### Requirements
 
