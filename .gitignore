@@ -14,5 +14,5 @@ ncbi_datase*
 *.aa
 satay
 
-# 143 MB, over GitHub's 100 MB limit: git tracks raw/scenario.csv.gz; Docker build and CI unpack it
+# 143 MB, over GitHub's 100 MB limit: git tracks raw/scenario.csv.gz; simulate.r, ana_contour.r, the Docker image and CI use the .gz
 raw/scenario.csv

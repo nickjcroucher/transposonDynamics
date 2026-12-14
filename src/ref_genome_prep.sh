@@ -2,14 +2,18 @@
 # author: ph-u
 # script: ref_genome_prep.sh
 # desc: download genome from ENA downloader and format genome length data
-# in: bash ref_genome_prep.sh [../custom/loc/input.csv]
-# out: data/ref_genome_prep.csv
-# arg: 1 (optional)
-# date: 20260622
+# in: bash ref_genome_prep.sh [../custom/loc/input.csv] [haploid|diploid]
+# out: data/<accession>.gff, from the 'ref genome <cell>' line of input.csv (accession up to its first '.'),
+#      e.g. data/GCA_000014365.gff; func.r finds it by that accession. The diploid (yeast) GFF is already in raw/
+#      and the image: a second copy in data/ makes func.r stop (two GFFs match)
+# arg: 2 (optional; defaults ../raw/input.csv haploid)
+# date: 20260622, 20261214
 
 [ -z $1 ] && inFile="../raw/input.csv" || inFile=$1
+cEll=${2:-haploid}
 
-aCc=`head -n 2 ${inFile} | tail -n 1 | cut -f 2 -d "," | cut -f 1 -d "."`
+aCc=`grep "^ref genome ${cEll}," ${inFile} | head -n 1 | cut -f 2 -d "," | cut -f 1 -d "."`
+[ -z "${aCc}" ] && echo "no 'ref genome ${cEll}' line in ${inFile}" && exit 1
 
 ##### Genome Download #####
 

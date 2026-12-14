@@ -2,12 +2,12 @@
 # author: ph-u
 # script: simMaster.sh
 # desc: run simulation with replicates
-# in: bash simMaster.sh [../raw/input.csv] [../raw/seed.csv] [../raw/scenario.csv] [scenario line number]
+# in: bash simMaster.sh [../raw/input.csv] [../raw/seed.csv] [../raw/scenario.csv.gz] [scenario line number]
 # out: Run simulation according to scenes set by rerun.csv
 # arg: 4
 # date: 20260710
 
-# for i in `seq 1 36`;do bash simMaster.sh ../raw/input.csv ../raw/seed.csv ../raw/scenario.csv ${i} > ${i}.e.txt & done
+# for i in `seq 1 36`;do bash simMaster.sh ../raw/input.csv ../raw/seed.csv ../raw/scenario.csv.gz ${i} > ${i}.e.txt & done
 # for i in `ls *.e.*`;do [[ `grep -e "warnings" ${i}` ]] && echo -e "${i}";done
 
 [[ -z $4 ]] && echo -e "Need 4 inputs\n`head -n 5 $0 | tail -n 1`" && exit

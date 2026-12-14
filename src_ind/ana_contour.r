@@ -13,7 +13,7 @@
 #     keys (defaults):
 #       data=../data            folder with ana--<rep>_<scenario>.rda files and rerun.csv
 #       rerun=<data>/rerun.csv  runs in the batch: "replicate,scenario" per line, no header
-#       raw=../raw              scenario.csv (or scenario.csv.gz, as stored in git), *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
+#       raw=../raw              scenario.csv.gz (as stored in git and the container; plain scenario.csv also works), *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
 #       sif=../src/transposondynamics_latest.sif   container the simulations ran in; its /raw tables are compared with raw=
 #       logs=../work            simulation logs; searched for the "simulation completed" line of each run
 #       out=../res              output folder
@@ -58,7 +58,7 @@ f.tpn = f0[grepl("-tpn\\.csv$", f0)]; f.hos = f0[grepl("-host\\.csv$", f0)]
 if(length(f.tpn) != 1 || length(f.hos) != 1){stop("Need exactly one *-tpn.csv and one *-host.csv in ", opt$raw)}
 tpn = read.csv(f.tpn, header = TRUE)
 hos = read.csv(f.hos, header = TRUE)
-f.sce = file.path(opt$raw, "scenario.csv"); if(!file.exists(f.sce)){f.sce = paste0(f.sce, ".gz")} # git stores it gzipped
+f.sce = file.path(opt$raw, "scenario.csv.gz"); if(!file.exists(f.sce)){f.sce = sub("\\.gz$", "", f.sce)} # the gzipped copy (as in git and the container); plain csv only as a fallback
 sCe = read.csv(f.sce, header = TRUE, colClasses = c("character", "integer")) # data row n = scenario n (as in simulate.r)
 rm(f0)
 if(any(runs$sce > nrow(sCe))){stop("Scenario numbers beyond the end of scenario.csv: ", paste(head(runs$sce[runs$sce > nrow(sCe)]), collapse = ", "))}
@@ -75,14 +75,14 @@ row.names(runs) = NULL; rm(t0)
 ## 2) without the container, compare the transposon IDs recorded at generation 0 in a few run files (smallest readable
 ## tPn--*.rda) with scenario.csv; 3) ana files from newer runs carry their own scenario row (sCene), checked per run in section 3.
 tblErr = function(n, eg){stop("The tables in ", normalizePath(opt$raw), " do not match the ones the simulations used (", n, ", e.g. ", eg,
-                              "). Copy raw/template-tpn.csv, raw/template-host.csv and raw/scenario.csv.gz from the repository (the container unpacks the same file) into ", opt$raw, ", or point raw= at them.", call. = FALSE)}
+                              "). Copy raw/template-tpn.csv, raw/template-host.csv and raw/scenario.csv.gz from the repository (the container holds the same file) into ", opt$raw, ", or point raw= at them.", call. = FALSE)}
 i0 = c(tpn = f.tpn, host = f.hos, scenario = f.sce); rm(f.tpn, f.hos)
 if(file.exists(opt$sif) && nzchar(Sys.which("apptainer"))){
-  i1 = suppressWarnings(system2("apptainer", c("exec", shQuote(opt$sif), "md5sum", "/raw/template-tpn.csv", "/raw/template-host.csv", "/raw/scenario.csv"), stdout = TRUE, stderr = FALSE))
+  i1 = suppressWarnings(system2("apptainer", c("exec", shQuote(opt$sif), "sh", "-c", shQuote("md5sum /raw/template-tpn.csv /raw/template-host.csv; if [ -f /raw/scenario.csv.gz ]; then gzip -dc /raw/scenario.csv.gz; else cat /raw/scenario.csv; fi | md5sum")), stdout = TRUE, stderr = FALSE))
   i1 = sub(" .*", "", i1)
   if(length(i1) != 3){stop("Could not read the tables inside ", opt$sif, " to check raw=", opt$raw, call. = FALSE)}
   i3 = i0
-  if(grepl("\\.gz$", f.sce)){ # the container holds the unpacked csv: compare with the unpacked content
+  if(grepl("\\.gz$", f.sce)){ # scenario content is compared unpacked (the container gives the md5 of the unpacked csv, older images held it plain)
     i3["scenario"] = tempfile(fileext = ".csv"); i4 = gzfile(f.sce, "rb"); i5 = file(i3["scenario"], "wb")
     repeat{b = readBin(i4, "raw", 2^24); if(length(b) == 0){break}; writeBin(b, i5)}; close(i4); close(i5); rm(i4, i5, b)
   }

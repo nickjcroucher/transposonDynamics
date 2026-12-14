@@ -9,8 +9,8 @@ RUN micromamba install -y -n base -f /tmp/env.yaml && micromamba clean --all --y
 RUN Rscript -e "for(i in c('ape', 'stringdist')){install.packages(i, dependencies=T, repos = 'https://cloud.r-project.org')}"
 COPY src /src
 COPY raw /raw
-# scenario.csv is stored gzipped in git (over GitHub's 100 MB limit): unpack the plain csv that simulate.r reads
-RUN gunzip -f /raw/scenario.csv.gz && test -s /raw/scenario.csv
+# scenario.csv is stored gzipped (over GitHub's 100 MB limit) and kept that way: simulate.r reads /raw/scenario.csv.gz directly
+RUN test -s /raw/scenario.csv.gz
 #COPY /nfs/users/nfs_l/lf16/scripts/gbk_to_gff3.py /src/gbk_to_gff3.py
 WORKDIR /src
 CMD ["R", "--version"]

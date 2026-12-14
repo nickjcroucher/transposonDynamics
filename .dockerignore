@@ -1,2 +1,2 @@
-# plain copy of raw/scenario.csv.gz; the image unpacks the .gz itself
+# plain copy of raw/scenario.csv.gz; the image keeps only the .gz
 raw/scenario.csv

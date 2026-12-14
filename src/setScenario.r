@@ -71,7 +71,7 @@ if(pRt>0){write.csv(a0, "../raw/template-host.csv", row.names = F, quote = F)}
 cat(date(),": set scenario table\n")
 sCe = data.frame(transposon = a$uniqID, host = rep(row.names(a0), each = nrow(a)))
 if(pRt>0){write.csv(sCe, "../raw/scenario.csv", row.names = F, quote = F) # plain copy for local runs (git-ignored: over GitHub's 100 MB limit)
-  system2("gzip", c("-9", "-n", "-k", "-f", "../raw/scenario.csv"))} # raw/scenario.csv.gz is the tracked copy; the Docker build unpacks it
+  system2("gzip", c("-9", "-n", "-k", "-f", "../raw/scenario.csv"))} # raw/scenario.csv.gz is the tracked copy; simulate.r, ana_contour.r and the container read it directly
 
 ##### f: Set rerun scenarios #####
 sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 0, rH = "switch", cT = "haploid", eSs = .1, hAR = 0, hH = "fixed", tE = FALSE, gT = 0, tpn = a, host = a0, sce = sCe){

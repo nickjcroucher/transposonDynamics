@@ -32,20 +32,23 @@
 # Naming
 #   Each sample gets one stem, SATAY_<sample>_<ref>, e.g. SATAY_Michel2017-WildType1_R64-5-1
 #   (<ref> = SGD release, or "bakta"). The stem goes straight into raw/input.csv:
-#       ref genome,SATAY_Michel2017-WildType1_R64-5-1,<note>
+#       ref genome diploid,SATAY_Michel2017-WildType1_R64-5-1,<note>
 #   and the count table is <out>/<stem>.csv:
 #       Rscript gFitness.r ../raw/input.csv ../data/SATAY_Michel2017-WildType1_R64-5-1.csv
+#   which writes the diploid hosts' fitness table <out>/<stem>-gFitness.csv
 #   Sample ids contain no '_' or '.', so no stem is part of another and func.r's gffClean()
 #   (which takes the text before the first '.' and looks for it in GFF file names) finds one GFF.
 #
 # GFF layout
-#   The model reads one circular genome from the first "region" row. The nuclear chromosomes
-#   are therefore joined end to end in FASTA order (chrI, chrII, ..., chrXVI) into one region
+#   The model reads one circular genome (func.r gIn() joins the regions of a multi-chromosome GFF
+#   end to end itself; here it is done explicitly). The nuclear chromosomes
+#   are joined end to end in FASTA order (chrI, chrII, ..., chrXVI) into one region
 #   named after the strain, and gene coordinates are shifted accordingly. Each gene row keeps
 #   its own chromosome and position in the attributes chrom, chrom_start and chrom_end.
 #   The intergenic stretch that spans two chromosome ends counts as one intergenic region.
 #   Genes wholly inside another gene are left out (listed in <satay>/tnseq_nested_dropped_<annot>.tsv),
-#   because func.r gIn() would shrink the outer gene to length 0 or less.
+#   because func.r gIn() would cut the outer gene short at the nested gene's start (to length 0
+#   when both start at the same base; gFitness.r then skips it).
 # ------------------------------------------------------------------------------
 
 # BSUB -G ph17g
@@ -186,7 +189,7 @@ while IFS=$'\t' read -r sample group; do
     awk -F ',' -v OFS='\t' -v stem="${stem}" -v s="${sample}" -v grp="${group}" -v a="${annot}" -v m="${metric}" \
         -v csv="${out}/${stem}.csv" -v gff="${out}/${stem}.gff" '
         NR > 1 { n++; if ($2 > 0) hit++; tot += $2 }
-        END { print stem, s, grp, a, m, n, hit + 0, tot + 0, csv, gff, "ref genome," stem ",SATAY " s " (" a "; " m ")" }' \
+        END { print stem, s, grp, a, m, n, hit + 0, tot + 0, csv, gff, "ref genome diploid," stem ",SATAY " s " (" a "; " m ")" }' \
         "${out}/${stem}.csv" >> "${index}.part"
 done <<< "${samples}"
 
@@ -196,7 +199,7 @@ n=$(( $(wc -l < "${index}") - 1 ))
 echo "[$(date '+%F %T')] ${n} samples written to ${out}; index: ${index}"
 cut -f 1,6-8 "${index}" | column -t
 echo
-echo "To use one, set the 'ref genome' line of raw/input.csv to its stem, e.g."
+echo "To use one, set the 'ref genome diploid' line of raw/input.csv to its stem, e.g."
 echo "  $(sed -n 2p "${index}" | cut -f 11)"
 echo "and make its gene fitness table from src/:"
 csv=$(sed -n 2p "${index}" | cut -f 9)

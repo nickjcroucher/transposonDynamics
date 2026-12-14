@@ -2,7 +2,14 @@
 
 A discrete-time, individual-based model of transposon ecology inside a bacterial (or diploid) host population. Each generation, hosts reproduce in proportion to their fitness (Wright–Fisher), their transposons jump and copy, and genomes may recombine. The model records how transposon number, location and activity change over time.
 
-The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene fitness comes from Tn-seq data.
+Each host cell type has its own reference genome: haploid *Streptococcus pneumoniae* D39 (`GCA_000014365.2`) and diploid *Saccharomyces cerevisiae* S288C (`GCA_000146045.2`). Gene fitness comes from Tn-seq data.
+
+The pipeline, from sequencing reads to maps across a batch of runs:
+
+1. **Tn-seq reads → gene counts.** [TraDIS2counts](https://github.com/ph-u/TraDIS2counts) maps the reads and counts insertions per gene. The counts become a `locus_tag,count` table (`data/tnseq.csv`; for yeast SATAY data, `src_ind/satay_tnseq.sh` makes it).
+2. **Gene counts → gene fitness.** `src/gFitness.r` writes `data/<ref>-gFitness.csv`, where `<ref>` is the accession on that organism's `ref genome` line of `input.csv` (e.g. `data/GCA_000014365-gFitness.csv`).
+3. **Simulation.** `src/simulate.r` runs in the container, one run per `seed index,scenario number` line of `data/rerun.csv` (`sangerHPC.sh`, or `src_ind/tpnMassRun.nf` for large batches). Each run reads its host's reference GFF and fitness table and writes `data/tPn--*.rda` and `data/ana--*.rda`, and its log to `work/`.
+4. **Batch maps.** `src_ind/ana_contour.sh` runs `ana_contour.r`, which reads the `ana` files and logs and writes contour maps to `res/`.
 
 - [Quick start](#quick-start)
 - [How the model works](#how-the-model-works)
@@ -16,13 +23,13 @@ The reference host is *Streptococcus pneumoniae* D39 (`GCA_000014365.2`). Gene f
 
 ## Quick start
 
-The model runs inside the Apptainer image built from this repository. The image holds the model scripts (`/src`) and the scenario tables (`/raw`); your project's `data/` folder is mounted into it as `/data` and receives the results. Pull the image into `src/`, make the gene-fitness table once, then run from `src/`:
+The model runs inside the Apptainer image built from this repository. The image holds the model scripts (`/src`) and the scenario tables (`/raw`); your project's `data/` folder is mounted into it as `/data` and receives the results. Pull the image into `src/`, make the gene-fitness table once (here `data/GCA_000014365-gFitness.csv` from D39 Tn-seq counts), then run from `src/`:
 
 ```bash
 cd src
 apptainer pull --force transposondynamics_latest.sif docker://ghcr.io/nickjcroucher/transposondynamics:latest
 apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv
-apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif Rscript simulate.r ../data/input.csv ../raw/seed.csv 1 ../raw/scenario.csv 513218
+apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif Rscript simulate.r ../data/input.csv ../raw/seed.csv 1 ../raw/scenario.csv.gz 513218
 ```
 
 Paths in the `simulate.r` arguments are as seen inside the container: `../data` is your `data/` folder, `../raw` is the image's own copy of the tables.
@@ -32,13 +39,13 @@ Paths in the `simulate.r` arguments are as seen inside the container: `../data` 
 | 1 | Run parameters (`data/input.csv`) |
 | 2 | Seed list, one integer per line, no header (`/raw/seed.csv` in the image) |
 | 3 | Seed index: which line of the seed list to use |
-| 4 | Scenario table (`/raw/scenario.csv` in the image) |
+| 4 | Scenario table (`/raw/scenario.csv.gz` in the image; read without unpacking) |
 | 5 | Scenario number: the data row of the scenario table (header excluded) |
 
 To run a batch, put one `seed index,scenario number` pair per line (no header) in `data/rerun.csv`. Then run `simMaster.sh` in the container with a line number of that file:
 
 ```bash
-apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif bash simMaster.sh ../data/input.csv ../raw/seed.csv ../raw/scenario.csv 1
+apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif bash simMaster.sh ../data/input.csv ../raw/seed.csv ../raw/scenario.csv.gz 1
 ```
 
 On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
@@ -70,13 +77,13 @@ project/
 │   ├── ana_contour.sh                  [ana] bsub < ana_contour.sh
 │   └── ana_contour.r                   [ana]
 ├── raw/                                [ana] from this repository, same version as the image (the simulations use the image's /raw)
-│   ├── scenario.csv.gz                 (or the unpacked scenario.csv)
+│   ├── scenario.csv.gz                 (read as is; a plain scenario.csv is used only if the .gz is absent)
 │   ├── template-tpn.csv
 │   └── template-host.csv
 ├── data/                               [sim] mounted as /data
 │   ├── input.csv                       [sim] run parameters
-│   ├── tnseq.csv                       [sim] Tn-seq counts; sangerHPC.sh remakes gFitness.csv from it
-│   ├── GCA_000014365.gff               [sim] reference genome, from ref_genome_prep.sh
+│   ├── tnseq.csv                       [sim] Tn-seq counts; sangerHPC.sh remakes GCA_000014365-gFitness.csv from it
+│   ├── GCA_000014365.gff               [sim] reference genome, from ref_genome_prep.sh (the yeast GFF is in the image's /raw)
 │   ├── rerun.csv                       [sim, ana] the batch: "seed index,scenario number" per line; the runs to map
 │   └── ana--*.rda, tPn--*.rda          [sim → ana] written by the runs; ana_contour.r reads the ana files (and a few
 │                                                   tPn files for the table check when there is no image)
@@ -90,15 +97,15 @@ Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana
 
 - Apptainer (or Docker) to run the image `ghcr.io/nickjcroucher/transposondynamics`, which `env.yaml` and the `Dockerfile` build with R and every package the model needs. R itself is needed outside the image only for the analyses in `src_ind/` and the tests (`testthat` ≥ 3.0.0 and `withr`).
 - Internet access: `func.r` and `func_analysis.r` source helper scripts (`eta.r`, `colour.r`) from GitHub at start-up.
-- `data/<accession>.gff`, made by `ref_genome_prep.sh` (needs NCBI `datasets`).
-- `data/gFitness.csv`, made by `gFitness.r` from Tn-seq counts (`data/tnseq.csv`).
+- `<accession>.gff` for each cell type. The haploid one goes in `data/`, made by `bash ref_genome_prep.sh [input.csv] [haploid|diploid]` (needs NCBI `datasets`). The yeast one (`raw/GCA_000146045.gff`, NCBI GenBank R64) is already in the image; a second copy in `data/` makes the run stop, because two GFFs would match.
+- `data/<ref>-gFitness.csv` per cell type (e.g. `data/GCA_000014365-gFitness.csv`), made by `gFitness.r` from Tn-seq counts (`data/tnseq.csv`). `<ref>` is that cell type's `ref genome` value up to its first `.`. A cell type without its table runs with every gene at fitness 1 (no essential genes), and the run log says so.
 - The scenario tables (`raw/template-tpn.csv`, `raw/template-host.csv`, `raw/scenario.csv.gz`, made by `setScenario.r`) are built into the image; a change to them reaches the simulations only through a new image.
 
 ## How the model works
 
 ### Genome and population
 
-- **Genome.** The GFF gives the gene order. Each gene owns the intergenic region in front of it, and the first gene's intergenic region spans the origin. Every host carries two chromosome copies, numbered 0 and 1. In a haploid these are sister copies of one replicating genome; in a diploid they are homologues.
+- **Genome.** The GFF of the host's cell type gives the gene order. A genome of several chromosomes (yeast) is read as one circle, with the chromosomes joined end to end in file order. A gene annotated in several pieces (exons) spans its first to last base. Each gene owns the intergenic region in front of it, and the first gene's intergenic region spans the origin. Every host carries two chromosome copies, numbered 0 and 1. In a haploid these are sister copies of one replicating genome; in a diploid they are homologues.
 - **Population.** The population size is constant (`host organism constant population size`, 1,000 by default).
 - **Genotypes.** At the start, each host draws its genotype from a small pool of genome variants (`host genome variation`). Each variant carries a Poisson number of transposons (at least 1). They are placed at random but never in genes with fitness below 0.01.
 - **Transposon traits.** Each transposon carries its own traits: size, jump rate, copy rate, how those rates are modified, and copy direction. It also carries a `valid` flag: a transposon that another insertion lands inside becomes invalid, and an invalid transposon can no longer jump or copy.
@@ -201,9 +208,9 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 
 | Type | Meaning |
 |---|---|
-| `ref genome` | Assembly accession; `data/` must contain a GFF whose file name starts with it |
-| `gene fitness` | Path to the gene fitness table; genes missing from it get fitness 0 |
-| `genes for recombination mechanism` | `;`-separated locus tags |
+| `ref genome haploid`, `ref genome diploid` | Assembly accession per host cell type (`cell` in the host template); `data/` or `raw/` must hold one GFF whose file name contains it (up to its first `.`), and it tags that cell type's gene fitness table |
+| `gene fitness` | Gene fitness table path, without the reference tag: `../data/gFitness.csv` means `../data/<ref>-gFitness.csv` for each cell type, as written by `gFitness.r`. Genes missing from the table get fitness 0; a missing table gives every gene fitness 1 |
+| `genes for recombination mechanism haploid`, `... diploid` | `;`-separated locus tags per cell type |
 | `essential gene scheme` | `strict` (fitness 0 only), `relaxed` (below 25th percentile set to 0), `core` (below median set to 0) |
 | `host organism constant generation number` | Generations to simulate |
 | `host organism constant population size` | Hosts per generation |
@@ -219,7 +226,7 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 
 - **`raw/template-tpn.csv`** has one row per transposon type: `gene, location, generation, valid, uniqID, size, jumpRate, jumpH1, copyRate, copyH1, copyDir`. `jumpH1` and `copyH1` are `fixed`, `charlesworth` or `evolving`. `copyDir` is `both`, `terminus` or `origin`.
 - **`raw/template-host.csv`** has one row per host type: `recom, recomH1, cell, essentialGeneMaxFitness, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic`. `essentialGeneMaxFitness` is the gene-fitness cut-off below which a gene counts as essential (no starting transposon lands in it). `genotoxic` is the number of genotoxic events in a run.
-- **`raw/scenario.csv`** has `transposon, host` columns: transposon `uniqID`s (`;`-separated for several) and a host-template row number. At 143 MB it is over GitHub's 100 MB file limit, so git tracks `raw/scenario.csv.gz` and ignores the plain file. `setScenario.r` writes both. The Docker image build and the test workflow unpack the `.gz`, so the container's `/raw/scenario.csv` is the plain csv. After cloning, unpack it for local runs with `gunzip -k raw/scenario.csv.gz`.
+- **`raw/scenario.csv`** has `transposon, host` columns: transposon `uniqID`s (`;`-separated for several) and a host-template row number. At 143 MB it is over GitHub's 100 MB file limit, so git tracks `raw/scenario.csv.gz` and ignores the plain file. `setScenario.r` writes both. `simulate.r` and `ana_contour.r` read the `.gz` directly (R unpacks it on the fly, as fast as the plain file), so the container holds only `/raw/scenario.csv.gz` and nothing needs unpacking after cloning. Given a plain `scenario.csv` path that does not exist, `simulate.r` uses the `.gz` beside it.
 
 `func.r` picks the files ending in `-tpn.csv` and `-host.csv` from `raw/`, so keep exactly one of each there.
 
@@ -286,7 +293,7 @@ Rscript ana_contour.r step=10 cores=4
 |---|---|---|
 | `data` | `../data` | Folder with the `ana--<rep>_<scenario>.rda` files |
 | `rerun` | `<data>/rerun.csv` | Runs in the batch |
-| `raw` | `../raw` | `scenario.csv` (or `scenario.csv.gz`) and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
+| `raw` | `../raw` | `scenario.csv.gz` (or a plain `scenario.csv`) and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
 | `sif` | `../src/transposondynamics_latest.sif` | Container the simulations ran in; its `/raw` tables are compared with `raw` |
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
 | `out` | `../res` | Output folder |
@@ -305,7 +312,7 @@ Outputs, in `res/`:
 
 **Scenario tables must match the simulations.** A scenario number is a row of `scenario.csv`, so it means different parameters in different versions of the tables. The farm jobs run `simulate.r` inside the container, which reads its own copy of `raw/`, while `ana_contour.r` runs outside it and reads `raw=`. If `raw=` holds older or newer tables, every run is silently labelled with the wrong parameters. On 11 Dec 2026 this put the `genotoxic = 0` batch `rerun-hap-evo.csv` on the page as `genotoxic` 1–3. The script stops with an error naming the fix when it finds a mismatch:
 
-1. **Container check:** when `sif` exists and `apptainer` is on the `PATH`, it compares the three table files with the container's `/raw` copies. `ana_contour.sh` puts farm22's `apptainer` on the `PATH`.
+1. **Container check:** when `sif` exists and `apptainer` is on the `PATH`, it compares the three table files with the container's `/raw` copies (the scenario table by its unpacked content). `ana_contour.sh` puts farm22's `apptainer` on the `PATH`.
 2. **Run-file check (no container):** it compares the transposon IDs recorded at generation 0 in up to 5 of the smallest readable `tPn--*.rda` files with what `scenario.csv` says. This can't see a change that touches only host parameters, and it checks nothing if none of the files are readable yet. A warning says so.
 3. **Per-run check:** `ana` files from runs made since this change carry their scenario row (`sCene`, plus `tPn.0` and `host.0`). Every such run is compared with `scenario.csv`.
 
@@ -386,10 +393,10 @@ For each sample it writes a pair of files to `data/` that share one stem, `SATAY
 - `data/<stem>.csv`: `locus_tag,count`, the format of `data/tnseq.csv`
 - `data/<stem>.gff`: the matching GFF
 
-`satay/tnseq_index_<annot>.tsv` lists every stem with its gene and count totals. To use a sample, put its stem on the `ref genome` line of `raw/input.csv` and make the fitness table from it:
+`satay/tnseq_index_<annot>.tsv` lists every stem with its gene and count totals. To use a sample, put its stem on the `ref genome <cell>` line of `raw/input.csv` (yeast: `ref genome diploid`) and make the fitness table from it:
 
 ```text
-ref genome,SATAY_Michel2017-WildType1_R64-5-1,SATAY Michel2017-WildType1 (sgd; ins)
+ref genome diploid,SATAY_Michel2017-WildType1_R64-5-1,SATAY Michel2017-WildType1 (sgd; ins)
 ```
 
 ```bash
@@ -397,12 +404,14 @@ cd src
 Rscript gFitness.r ../raw/input.csv ../data/SATAY_Michel2017-WildType1_R64-5-1.csv
 ```
 
+It writes `data/SATAY_Michel2017-WildType1_R64-5-1-gFitness.csv`, the table diploid hosts then read. `gFitness.r` picks the cell type whose GFF holds the counts' locus tags; add `diploid` as a third argument to name it.
+
 How the GFF is made:
 
 - **Genes** are SGD genes, named by systematic name (for example `YAL001C`). Kept types: ORFs, pseudogenes, blocked reading frames, Ty genes and RNA genes. Change them with `types=`.
 - **Counting (`annot=sgd`).** Insertions are counted from the pipeline's per-site tables. The last 10% of each gene is ignored, as in the pipeline (`trim5=`, `trim3=`).
-- **One genome.** The model reads one circular genome. So the 16 nuclear chromosomes are joined end to end into one region named `S288C`, and gene positions are shifted to match. Each gene keeps its own chromosome and position in the `chrom`, `chrom_start` and `chrom_end` attributes. The mitochondrial genome is left out (`mito=yes` keeps it).
-- **Nested genes are left out.** A gene that lies wholly inside another (for example Ty1 TYA inside TYA-TYB, or a dubious ORF inside a verified one) would make `gIn()` shrink the outer gene to length 0. That breaks `gFitness.r`. About 550 such SGD features are dropped and listed in `satay/tnseq_nested_dropped_<annot>.tsv`. Insertions in them still count for the outer gene.
+- **One genome.** The model reads one circular genome. `gIn()` would join the chromosomes itself, but here the 16 nuclear chromosomes are joined end to end explicitly into one region named `S288C`, and gene positions are shifted to match. Each gene keeps its own chromosome and position in the `chrom`, `chrom_start` and `chrom_end` attributes. The mitochondrial genome is left out (`mito=yes` keeps it).
+- **Nested genes are left out.** A gene that lies wholly inside another (for example Ty1 TYA inside TYA-TYB, or a dubious ORF inside a verified one) would make `gIn()` cut the outer gene short at the nested gene's start (to length 0 when both start at the same base; `gFitness.r` skips such genes). About 550 such SGD features are dropped and listed in `satay/tnseq_nested_dropped_<annot>.tsv`. Insertions in them still count for the outer gene.
 - **Bakta (`annot=bakta`).** Bakta is a bacterial annotator, so its gene models for yeast are only approximate, and the locus tags are Bakta's (`S288C_00010`, ...).
 
 ## Best practice
@@ -445,7 +454,7 @@ Raise `plotEvery` for large batches where intermediate results don't matter. Rep
 
 ### Debugging a run
 
-- **Use a sandbox.** Copy `src/` to a scratch folder, symlink `raw/`, and give it its own `data/` holding only symlinks to the GFF and `gFitness.csv`. Then nothing in the real `data/` gets overwritten.
+- **Use a sandbox.** Copy `src/` to a scratch folder, symlink `raw/`, and give it its own `data/` holding only symlinks to the GFF and `<ref>-gFitness.csv`. Then nothing in the real `data/` gets overwritten.
 - **Save the state on a warning or error.** Wrap the run so it saves everything at the first problem, then load that file and inspect the objects:
 
   ```r

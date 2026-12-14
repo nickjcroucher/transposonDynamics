@@ -2,7 +2,7 @@
 # Runs test_simulation.r: unit, input-data and end-to-end tests of the transposon simulation.
 # Assumed layout at the repository root (as simulate.r expects):
 #   code/  func.r, func_analysis.r, simulate.r, sim_summary.r, test_simulation.r
-#   raw/   input.csv, seed.csv, scenario.csv (unpacked from scenario.csv.gz), *-tpn.csv, *-host.csv
+#   raw/   input.csv, seed.csv, scenario.csv.gz, *-tpn.csv, *-host.csv
 #   data/  optional: <ref genome>.gff and the gene fitness file
 name: test-simulation
 
@@ -44,10 +44,6 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           packages: any::testthat, any::withr, any::beeswarm, any::ggplot2, any::mgcv
-
-      - name: Unpack raw/scenario.csv (stored gzipped in git)
-        working-directory: .
-        run: gunzip -kf raw/scenario.csv.gz
 
       - name: Run test_simulation.r
         env:

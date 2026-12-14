@@ -11,7 +11,7 @@
 #
 # GitHub Actions must run this with R 4.5.0 (set r-version: '4.5.0' in the workflow; checked in section 1).
 # data/ is git-ignored, so the script generates the files simulate.r needs there:
-#   data/gFitness.csv         written from the table in section 3 and checked against the original's MD5
+#   data/GCA_000014365-gFitness.csv   written from the table in section 3 and checked against the original's MD5
 #   data/GCA_000014365.gff    NCBI GenBank annotation of S. pneumoniae D39 (GCA_000014365.2, ASM1436v2),
 #                             downloaded from the NCBI FTP site (or copied from ../data if it is already there)
 #   data/rerun.csv            the runs to test: one 'seed index,scenario number' pair per line, no header
@@ -44,7 +44,7 @@ if (!all(file.exists(file.path(code_dir, scripts)))) {
   stop("test_simulation.r must sit next to ", paste(scripts, collapse = ", "), " (folder: ", code_dir, ")", call. = FALSE)
 }
 raw_dir <- normalizePath(file.path(code_dir, "..", "raw"), mustWork = FALSE)
-missing_raw <- setdiff(c("input-test.csv", "seed.csv", "scenario.csv"), list.files(raw_dir))
+missing_raw <- setdiff(c("input-test.csv", "seed.csv", "scenario.csv.gz"), list.files(raw_dir))
 if (length(missing_raw) > 0) stop("missing in ../raw: ", paste(missing_raw, collapse = ", "), call. = FALSE)
 
 message("Running under ", R.version.string)
@@ -146,7 +146,7 @@ prepare <- function() {                  # builds the copy once, on first use
       raw_files <- raw_files[!dir.exists(raw_files)]
       if (!all(file.copy(file.path(code_dir, scripts), sb$code, overwrite = TRUE)) ||
           !all(file.copy(raw_files, sb$raw, overwrite = TRUE))) stop("could not copy the project into ", root)
-      write_gfitness(file.path(sb$data, "gFitness.csv"))
+      write_gfitness(file.path(sb$data, "GCA_000014365-gFitness.csv")) # <ref genome haploid>-gFitness.csv, as func.r reads it
       get_gff(file.path(sb$data, GFF_NAME))
       write_lf(paste(RERUN$seed, RERUN$scenario, sep = ","), file.path(sb$data, "rerun.csv"))
       sb$reruns <- utils::read.csv(file.path(sb$data, "rerun.csv"), header = FALSE, col.names = c("seed", "scenario"))
@@ -171,7 +171,7 @@ run_case <- function(scenario) {         # one simulate.r run per scenario liste
     seed <- row$seed[1]
     out <- file.path(sb$data, sprintf("state--%s_%s.rds", seed, scenario))
     message("Running simulate.r: seed index ", seed, ", scenario ", scenario)
-    args <- c("capture_state.r", "../raw/input-test.csv", "../raw/seed.csv", seed, "../raw/scenario.csv", scenario, out)
+    args <- c("capture_state.r", "../raw/input-test.csv", "../raw/seed.csv", seed, "../raw/scenario.csv.gz", scenario, out)
     log <- withr::with_envvar(c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)),
                               withr::with_dir(sb$code, suppressWarnings(
                                 system2(file.path(R.home("bin"), "Rscript"), args, stdout = TRUE, stderr = TRUE, timeout = 3600))))

@@ -14,7 +14,7 @@ mkdir -p ../{data,work}
 [[ -f transposondynamics_latest.sif ]] && rm transposondynamics_latest.sif
 apptainer pull docker://ghcr.io/nickjcroucher/transposondynamics:latest
 
-apptainer run --bind ${PWD}/../data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv
+apptainer run --bind ${PWD}/../data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv # -> data/<ref>-gFitness.csv of the organism whose GFF matches tnseq.csv
 
 # if [[ `command -v bsub >/dev/null 2>&1` ]];then
 if [[ $USER != "ubuntu" ]];then

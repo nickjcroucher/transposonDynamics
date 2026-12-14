@@ -26,10 +26,15 @@ xIn = function(x, ref = pMs){
   return(z0)
 }
 
+##### Reference genome tag of a cell type: the 'ref genome <cell>' value before its first '.' (e.g. GCA_000014365) #####
+## names both the GFF (<tag>*.gff) and the gene fitness table (<tag>-gFitness.csv, written by gFitness.r)
+refTag = function(cell = host.0$cell){strsplit(xIn(paste0("ref genome ", cell)), "[.]")[[1]][1]}
+fitFile = function(cell = host.0$cell){file.path(dirname(xIn("gene fitness")), paste0(refTag(cell), "-", basename(xIn("gene fitness"))))} # e.g. ../data/GCA_000014365-gFitness.csv
+
 ##### Reorganize GFF file #####
 gffClean = function(fLst = f.all){
-  gffs = grep("gff$", fLst, value = TRUE); hit = gffs[grepl(strsplit(xIn(paste0("ref genome ",host.0$cell)), "[.]")[[1]][1], basename(gffs), fixed = TRUE)]
-  if(length(hit) != 1){stop("expected one GFF named after ", xIn(paste0("ref genome ",host.0$cell)), "; found ", length(hit))}
+  gffs = grep("gff$", fLst, value = TRUE); hit = gffs[grepl(refTag(), basename(gffs), fixed = TRUE)]
+  if(length(hit) != 1){stop("expected one GFF named after ", refTag(), "; found ", length(hit))}
   gFf = read.table(hit, sep = "\t", header = F, quote = "")
   colnames(gFf) = c("seqname","source","type","start","end","score","strand","phase","attributes")
   x = strsplit(gFf$attributes, ";")
@@ -65,11 +70,12 @@ gIn = function(){
   gFf$length[g0-1] = gFf$length[g0-1] + gFf$interLength[g0]; gFf$interLength[g0] = 0
 
   ## Gene fitness
-  if(file.exists(xIn("gene fitness"))){
-    g0 = read.csv(xIn("gene fitness"), header = TRUE)
+  fFit = fitFile()
+  if(file.exists(fFit)){
+    g0 = read.csv(fFit, header = TRUE)
     gFf$fitness = g0$fitness[match(gFf$locus_tag, g0$locus_tag)]
     gFf$fitness[is.na(gFf$fitness)] = 0 # assume essential genes cannot generate transposon library mutants
-  }else{gFf$fitness = 1}
+  }else{gFf$fitness = 1; cat(date(), ": no gene fitness table", fFit, "- every gene has fitness 1\n")}
   if(xIn("essential gene scheme") != "strict"){
     g1 = quantile(gFf$fitness, probs = c(.25,.5))
     if(xIn("essential gene scheme") == "relaxed"){gFf$fitness[gFf$fitness < g1[1]] = 0}else if(xIn("essential gene scheme") == "core"){gFf$fitness[gFf$fitness < g1[2]] = 0}

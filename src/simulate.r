@@ -2,13 +2,14 @@
 # author: ph-u
 # script: simulate.r
 # desc: Discrete-time model for transposon ecology within one genome
-# in: Rscript simulate.r [../custom/loc/input.csv] [../custom/loc/seed.csv] [seed number] [../custom/loc/scenario.csv] [scenario number]
+# in: Rscript simulate.r [../custom/loc/input.csv] [../custom/loc/seed.csv] [seed number] [../custom/loc/scenario.csv.gz] [scenario number]
 # out: NA
 # arg: 5 (optional)
 # date: 20260623, 20261006
 
 argv=(commandArgs(T))
-if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv", "523031")}
+if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv.gz", "523031")}
+if(!file.exists(argv[4]) && file.exists(paste0(argv[4], ".gz"))){argv[4] = paste0(argv[4], ".gz")} # the container holds only scenario.csv.gz (read.csv reads it directly)
 eLim = 1 # tag for transposon survival
 plotEvery = 5 # run sim_summary.r every n generations (plus once when the simulation ends)
 

@@ -8,7 +8,7 @@
 # date: 20261130
 
 reRun = read.csv("../data/rerun.csv", header = F)
-sCe = read.csv("../raw/scenario.csv", header = T)
+sCe = read.csv("../raw/scenario.csv.gz", header = T)
 tpn = read.csv("../raw/template-tpn.csv", header = T)
 hst = read.csv("../raw/template-host.csv", header = T)
 colnames(tpn)[5] = "transposon"

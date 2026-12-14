@@ -9,7 +9,7 @@
 //        bsub -q week -G ph17g -M 4000 -R "select[mem>4000] rusage[mem=4000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e \
 //             "NXF_OPTS='-Xms1g -Xmx3g' nextflow run tpnMassRun.nf -resume"
 //      options (--name value): --rerun ../data/rerun.csv   runs, "replicate,scenario" per line, no header
-//                              --pull true                 pull the container and remake data/gFitness.csv first (as sangerHPC.sh)
+//                              --pull true                 pull the container and remake data/<ref>-gFitness.csv first (as sangerHPC.sh)
 //                              --queue week  --mem 8000  --group ph17g   LSF queue, memory (MB) and user group per run
 //                              --retries 2                 extra attempts for a failed run before it is given up
 //                              --exclude ''                hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
@@ -43,7 +43,7 @@ def lsfOpts() {
     "-G ${params.group} -M ${params.mem} -R \"select[${sel}] rusage[mem=${params.mem}] span[hosts=1]\""
 }
 
-// Pull the container and remake data/gFitness.csv, as sangerHPC.sh does before submitting the runs
+// Pull the container and remake data/<ref>-gFitness.csv (ref genome of tnseq.csv's organism), as sangerHPC.sh does before submitting the runs
 process SETUP {
     tag 'pull container + gFitness'
     queue 'normal'
@@ -94,7 +94,7 @@ process SIM {
     fi
     echo "\$(date) : host \$(hostname); LSF job \${LSB_JOBID:-NA}" > \$log
     apptainer run --bind ${pj}/data:/data --pwd /src \$sif \\
-      Rscript simulate.r ../data/input.csv ../raw/seed.csv ${rep} ../raw/scenario.csv ${sce} >> \$log 2>&1
+      Rscript simulate.r ../data/input.csv ../raw/seed.csv ${rep} ../raw/scenario.csv.gz ${sce} >> \$log 2>&1
     grep -q "simulation completed ${rep} - ${sce} *\$" \$log # no completion line: count as failed
     """
 
