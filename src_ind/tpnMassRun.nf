@@ -1,8 +1,9 @@
 #!/usr/bin/env nextflow
 // author: ph-u (drafted with Claude)
 // script: tpnMassRun.nf
-// desc: farm22 LSF driver for the simulation batch in data/rerun.csv: one LSF job per run, never more than
-//       9999 of them in the queue (RUN + PEND) at once; a new job is submitted as each one finishes.
+// desc: farm22 LSF driver for the simulation batch in data/rerun.csv: runs are submitted as LSF job arrays of
+//       1111 runs (array directive), never more than 9999 runs in the queue (RUN + PEND) at once; a new array is
+//       submitted as soon as 1111 queue slots are free. A retried run is resubmitted on its own (Nextflow).
 //       Replaces sangerHPC.sh + sangerHPC_child.sh (one 'tdy[1-N]' job array) for batches larger than an LSF array.
 // in:  from src_ind/ on farm22 (the settings in src_ind/nextflow.config are read automatically):
 //        module load nextflow/25.10.4
@@ -16,7 +17,10 @@
 // out: data/ana--*.rda and tPn--*.rda (as before); one log per run in work/pj02-nf-<replicate>_<scenario>.log,
 //      which ana_contour.r reads for the "simulation completed" line;
 //      data/rerun_failed.csv: the runs that failed every attempt, in rerun.csv format, ready to resubmit
-// notes: - the queue cap is executor.queueSize in src_ind/nextflow.config; this script stops if that file was not read
+// notes: - the queue cap (executor.queueSize, counted in runs, not arrays) and the array size (params.arraySize) are
+//          set in src_ind/nextflow.config; this script stops if that file was not read. Keep queueCap a multiple of
+//          arraySize (9 x 1111 = 9999): an array is submitted only when all its runs fit under the cap
+//        - the last runs of the batch go out as one partial array once no runs are left to collect
 //        - every path is absolute, so a node that starts a job in /tmp cannot lose it silently (the 10 Dec failure):
 //          a job that cannot see the project folder fails and is retried
 //        - Nextflow's own task folders go to <pj>/nf-work (set in nextflow.config) and are removed after a clean finish
@@ -35,6 +39,7 @@ params.retries  = 2
 params.exclude  = ''
 params.apptainer = '/software/isg/private/wrappers/apptainer/1.4.0'
 params.nfConfig = false                       // set to true by src_ind/nextflow.config (checked)
+params.arraySize = 1111                       // runs per LSF job array (nextflow.config)
 
 // LSF options for every job: user group, memory, one host, and any hosts to avoid
 def lsfOpts() {
@@ -81,7 +86,8 @@ process SETUP {
 process SIM {
     tag "${rep}_${sce}"
     queue params.queue
-    clusterOptions { lsfOpts() }
+    clusterOptions { lsfOpts() }              // same value for every run: job arrays need uniform queue and clusterOptions
+    array params.arraySize                    // runs per LSF job array; retries go out as single jobs
     maxRetries params.retries
     errorStrategy { task.attempt <= params.retries ? 'retry' : 'ignore' } // given-up runs go to data/rerun_failed.csv
 
@@ -119,7 +125,7 @@ workflow {
     def rerun = file(params.rerun ?: "${pj}/data/rerun.csv")
     if( !rerun.exists() ) { error "Run list not found: ${rerun}" }
     if( !params.pull && !file("${pj}/src/transposondynamics_latest.sif").exists() ) { error "No container at ${pj}/src/transposondynamics_latest.sif; use --pull true" }
-    log.info "tpnMassRun: project ${pj}; runs ${rerun} (${rerun.countLines()} lines); queue ${params.queue}; at most ${params.queueCap} jobs queued"
+    log.info "tpnMassRun: project ${pj}; runs ${rerun} (${rerun.countLines()} lines); queue ${params.queue}; LSF job arrays of ${params.arraySize} runs; at most ${params.queueCap} runs queued"
 
     ready = SETUP(pj)
     runs = Channel.fromPath(rerun)
