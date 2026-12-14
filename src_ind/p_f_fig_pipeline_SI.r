@@ -221,7 +221,7 @@ draw <- function() {
 
   # --- column 1: set-up + record --------------------------------------------
   in1 <- doc(X[1] - 10.5, t0 - 5.2, 20, 10, "raw/ input.csv, seed.csv,\nscenario.csv.gz,\n*-tpn, *-host", size = 4.6)
-  in2 <- doc(X[1] + 10.5, t0 - 5.2, 20, 10, "<ref>.gff per cell type\ndata/\n<ref>-gFitness.csv (w)", size = 4.6)
+  in2 <- doc(X[1] + 10.5, t0 - 5.2, 20, 10, "data/ per cell type:\n<ref>.gff,\n<ref>-gFitness.csv (w)", size = 4.6)
   m1 <- step(X[1], in1$bot - gb, CW, "1", "Load (func.r)",
              "5 arguments: input, seeds, i, scenarios, j\nseed i; scenario j = Tn type(s) × host type\ngenotoxic generations spread evenly")
   path(c(in1$x, in1$x), c(in1$bot, m1$top)); path(c(in2$x, in2$x), c(in2$bot, m1$top))

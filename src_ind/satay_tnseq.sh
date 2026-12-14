@@ -26,6 +26,10 @@
 #   mito    yes keeps the mitochondrial genome (chrmt) in the GFF and counts  [no]
 #   pooled  yes also converts the <strain>_pooled analysis            [no]
 #   strain  strain name in the sample sheet                          [S288C]
+#   nested  drop : genes wholly inside another gene are left out of the GFF and counts (see below)
+#           keep : every gene keeps its own count (e.g. for the NCBI GFF of input.csv's
+#                  'ref genome diploid', which has the nested genes; a gene missing from the
+#                  fitness table would count as essential)          [drop]
 #   types   regex of GFF feature types kept as genes (annot=sgd)
 #           [gene|pseudogene|blocked_reading_frame|transposable_element_gene|(nc|sno|sn|r|t|telomerase_)RNA_gene]
 #
@@ -66,16 +70,17 @@ src="${BASH_SOURCE[0]}"
 [[ "$(basename "${src}")" != satay_tnseq.sh && -n "${LS_SUBCWD:-}" ]] && src="${LS_SUBCWD}/satay_tnseq.sh"
 here="$(cd "$(dirname "${src}")" && pwd)"
 satay="${here}/../satay"; out="${here}/../data"
-annot=sgd; metric=ins; trim5=0; trim3=0.1; mito=no; pooled=no; strain=S288C
+annot=sgd; metric=ins; trim5=0; trim3=0.1; mito=no; pooled=no; strain=S288C; nested=drop
 types='gene|pseudogene|blocked_reading_frame|transposable_element_gene|(nc|sno|sn|r|t|telomerase_)RNA_gene'
 for kv in "$@"; do
     case "${kv}" in
-        satay=*|out=*|annot=*|metric=*|trim5=*|trim3=*|mito=*|pooled=*|strain=*|types=*) declare "${kv}" ;;
+        satay=*|out=*|annot=*|metric=*|trim5=*|trim3=*|mito=*|pooled=*|strain=*|types=*|nested=*) declare "${kv}" ;;
         *) echo "ERROR: unknown setting '${kv}' (see the header of $(basename "$0"))" >&2; exit 1 ;;
     esac
 done
 [[ "${annot}" == sgd || "${annot}" == bakta ]] || { echo "ERROR: annot must be sgd or bakta" >&2; exit 1; }
 [[ "${metric}" == ins || "${metric}" == reads ]] || { echo "ERROR: metric must be ins or reads" >&2; exit 1; }
+[[ "${nested}" == drop || "${nested}" == keep ]] || { echo "ERROR: nested must be drop or keep" >&2; exit 1; }
 [[ -d "${satay}" ]] || { echo "ERROR: no SATAY folder ${satay}" >&2; exit 1; }
 satay=$(cd "${satay}" && pwd); mkdir -p "${out}"; out=$(cd "${out}" && pwd)
 
@@ -129,9 +134,10 @@ awk -F '\t' -v OFS='\t' -v strain="${strain}" -v idkey="${idkey}" -v types="^(${
 # ones) are dropped: func.r gIn() shortens a gene to the start of the next one, which would give the
 # outer gene a length of 0 or less. Insertions in them still count for the outer gene.
 dropped="${satay}/tnseq_nested_dropped_${annot}.tsv"
-sort -t $'\t' -k1,1n -k2,2nr "${tmp}/rows.tsv" | awk -F '\t' -v OFS='\t' -v drop="${dropped}" -v anno="${annot}" '
+sort -t $'\t' -k1,1n -k2,2nr "${tmp}/rows.tsv" | awk -F '\t' -v OFS='\t' -v drop="${dropped}" -v anno="${annot}" -v keep="${nested}" '
     BEGIN { print "locus_tag", "chrom", "chrom_start", "chrom_end", "inside", "annot" > drop }
     $2 > maxe { maxe = $2; outer = $12; print; next }
+    keep == "keep" { print; next }
     { print $12, $13, $14, $15, outer, anno > drop }' > "${tmp}/kept.tsv"
 ndrop=$(( $(wc -l < "${dropped}") - 1 ))
 { printf '##gff-version 3\n'

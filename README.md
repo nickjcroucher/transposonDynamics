@@ -82,8 +82,11 @@ project/
 │   └── template-host.csv
 ├── data/                               [sim] mounted as /data
 │   ├── input.csv                       [sim] run parameters
-│   ├── tnseq.csv                       [sim] Tn-seq counts; sangerHPC.sh remakes GCA_000014365-gFitness.csv from it
-│   ├── GCA_000014365.gff               [sim] reference genome, from ref_genome_prep.sh (the yeast GFF is in the image's /raw)
+│   ├── tnseq.csv                       [sim] D39 Tn-seq counts; sangerHPC.sh / tpnMassRun.nf remake GCA_000014365-gFitness.csv from it
+│   ├── GCA_000014365.gff               [sim] haploid reference genome (S. pneumoniae D39), from ref_genome_prep.sh
+│   ├── GCA_000014365-gFitness.csv      [sim] haploid gene fitness
+│   ├── GCA_000146045.gff               [sim] diploid reference genome (S. cerevisiae S288C), from ref_genome_prep.sh ... diploid
+│   ├── GCA_000146045-gFitness.csv      [sim] diploid gene fitness, from SATAY counts (satay_fit.sh)
 │   ├── rerun.csv                       [sim, ana] the batch: "seed index,scenario number" per line; the runs to map
 │   └── ana--*.rda, tPn--*.rda          [sim → ana] written by the runs; ana_contour.r reads the ana files (and a few
 │                                                   tPn files for the table check when there is no image)
@@ -97,7 +100,7 @@ Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana
 
 - Apptainer (or Docker) to run the image `ghcr.io/nickjcroucher/transposondynamics`, which `env.yaml` and the `Dockerfile` build with R and every package the model needs. R itself is needed outside the image only for the analyses in `src_ind/` and the tests (`testthat` ≥ 3.0.0 and `withr`).
 - Internet access: `func.r` and `func_analysis.r` source helper scripts (`eta.r`, `colour.r`) from GitHub at start-up.
-- `<accession>.gff` for each cell type. The haploid one goes in `data/`, made by `bash ref_genome_prep.sh [input.csv] [haploid|diploid]` (needs NCBI `datasets`). The yeast one (`raw/GCA_000146045.gff`, NCBI GenBank R64) is already in the image; a second copy in `data/` makes the run stop, because two GFFs would match.
+- `data/<accession>.gff` for each cell type (`data/GCA_000014365.gff`, `data/GCA_000146045.gff`), made by `bash ref_genome_prep.sh [input.csv] [haploid|diploid]` (needs NCBI `datasets`). The model looks for GFFs only in `data/`, and exactly one may match each accession.
 - `data/<ref>-gFitness.csv` per cell type (e.g. `data/GCA_000014365-gFitness.csv`), made by `gFitness.r` from Tn-seq counts (`data/tnseq.csv`). `<ref>` is that cell type's `ref genome` value up to its first `.`. A cell type without its table runs with every gene at fitness 1 (no essential genes), and the run log says so.
 - The scenario tables (`raw/template-tpn.csv`, `raw/template-host.csv`, `raw/scenario.csv.gz`, made by `setScenario.r`) are built into the image; a change to them reaches the simulations only through a new image.
 
@@ -208,7 +211,7 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 
 | Type | Meaning |
 |---|---|
-| `ref genome haploid`, `ref genome diploid` | Assembly accession per host cell type (`cell` in the host template); `data/` or `raw/` must hold one GFF whose file name contains it (up to its first `.`), and it tags that cell type's gene fitness table |
+| `ref genome haploid`, `ref genome diploid` | Assembly accession per host cell type (`cell` in the host template); `data/` must hold one GFF whose file name contains it (up to its first `.`), and it tags that cell type's gene fitness table |
 | `gene fitness` | Gene fitness table path, without the reference tag: `../data/gFitness.csv` means `../data/<ref>-gFitness.csv` for each cell type, as written by `gFitness.r`. Genes missing from the table get fitness 0; a missing table gives every gene fitness 1 |
 | `genes for recombination mechanism haploid`, `... diploid` | `;`-separated locus tags per cell type |
 | `essential gene scheme` | `strict` (fitness 0 only), `relaxed` (below 25th percentile set to 0), `core` (below median set to 0) |
@@ -386,6 +389,7 @@ When the pipeline has finished:
 bash src_ind/satay_tnseq.sh                 # SGD genes, unique insertion sites per gene
 bash src_ind/satay_tnseq.sh metric=reads    # reads instead of insertion sites
 bash src_ind/satay_tnseq.sh annot=bakta     # the pipeline's own Bakta genes and gene counts
+bash src_ind/satay_tnseq.sh nested=keep     # keep genes nested inside others (for the NCBI GFF)
 ```
 
 For each sample it writes a pair of files to `data/` that share one stem, `SATAY_<sample>_<ref>`:
@@ -405,6 +409,16 @@ Rscript gFitness.r ../raw/input.csv ../data/SATAY_Michel2017-WildType1_R64-5-1.c
 ```
 
 It writes `data/SATAY_Michel2017-WildType1_R64-5-1-gFitness.csv`, the table diploid hosts then read. `gFitness.r` picks the cell type whose GFF holds the counts' locus tags; add `diploid` as a third argument to name it.
+
+**With the NCBI GFF instead (the current `input.csv`).** `ref genome diploid` is `GCA_000146045.2`, whose GFF (`data/GCA_000146045.gff`) uses the same systematic names as SGD and keeps the nested genes. Count with `nested=keep`, so every one of its genes gets its own count (a gene missing from the fitness table would count as essential), then make `data/GCA_000146045-gFitness.csv`:
+
+```bash
+bash src_ind/satay_tnseq.sh nested=keep out=work/satay_fit/counts
+cd src
+Rscript gFitness.r ../raw/input.csv ../work/satay_fit/counts/SATAY_Michel2017-WildType1_R64-5-1.csv diploid
+```
+
+On farm22, `bsub < src_ind/satay_fit.sh` does both in the container for Michel2017-WildType1 and remakes the D39 table from `data/tnseq.csv` as a check.
 
 How the GFF is made:
 
@@ -492,7 +506,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver, at most 9,999 jobs queued), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` (SATAY yeast data) |
+| `src_ind/` | `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver, at most 9,999 jobs queued), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` / `satay_fit.sh` (SATAY yeast data → diploid gene fitness) |
 | `src_ind/p_f_fig_pipeline.r`, `src_ind/p_f_fig_pipeline_SI.r` | Publication figures of the TraDIS2counts pipeline and the model: main text (`res/fig_pipeline.{pdf,png}`) and Supplementary Information (`res/fig_pipeline_SI.{pdf,png}`). Run from `src_ind/`: `Rscript p_f_fig_pipeline.r [outDir]` |
 | `src_ind/p_f_20260904_tpnEqm.r`, `src_ind/p_f_20260904_tpnEqm-comHist.r` | Recombination-machinery genes hit by transposons per generation, and how surviving and eliminated populations compare |
 | `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |

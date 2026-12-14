@@ -14,7 +14,8 @@ source(paste0(src.url, "eta.r"))
 
 ##### Constants #####
 #rAw = c(dirname(argv[1]), basename(argv[1]))
-f.all = c(list.files("../raw", full.names = TRUE), list.files("../data", pattern = "gff$", full.names = TRUE))
+f.gff = list.files("../data", pattern = "gff$", full.names = TRUE) # reference GFFs of every cell type live in data/ (<accession>.gff)
+f.all = c(list.files("../raw", full.names = TRUE), f.gff)
 tPn.0 = read.csv(f.all[grepl("-tpn\\.csv$", f.all)], header = T, na.strings = "")
 host.0 = read.csv(f.all[grepl("-host\\.csv$", f.all)], header = T)
 pMs = read.csv(argv[1], header = T)
@@ -32,9 +33,9 @@ refTag = function(cell = host.0$cell){strsplit(xIn(paste0("ref genome ", cell)),
 fitFile = function(cell = host.0$cell){file.path(dirname(xIn("gene fitness")), paste0(refTag(cell), "-", basename(xIn("gene fitness"))))} # e.g. ../data/GCA_000014365-gFitness.csv
 
 ##### Reorganize GFF file #####
-gffClean = function(fLst = f.all){
+gffClean = function(fLst = f.gff){
   gffs = grep("gff$", fLst, value = TRUE); hit = gffs[grepl(refTag(), basename(gffs), fixed = TRUE)]
-  if(length(hit) != 1){stop("expected one GFF named after ", refTag(), "; found ", length(hit))}
+  if(length(hit) != 1){stop("expected one GFF in ../data named after ", refTag(), "; found ", length(hit))}
   gFf = read.table(hit, sep = "\t", header = F, quote = "")
   colnames(gFf) = c("seqname","source","type","start","end","score","strand","phase","attributes")
   x = strsplit(gFf$attributes, ";")

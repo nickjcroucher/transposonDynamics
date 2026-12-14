@@ -14,7 +14,7 @@ if(length(argv) < 2){argv=c("../raw/input.csv", "../data/tnseq.csv")}
 source("func.r")
 a = read.csv(argv[2], header = T)
 if(length(argv) < 3){ # cell type whose reference GFF holds most of the Tn-seq locus tags
-  cL = unique(host.0$cell); gffs = grep("gff$", f.all, value = TRUE)
+  cL = unique(host.0$cell); gffs = f.gff
   nHit = sapply(cL, function(i){f = gffs[grepl(refTag(i), basename(gffs), fixed = TRUE)]; if(length(f) != 1){return(0)}
     sum(unique(a$locus_tag) %in% sub(";.*", "", sub(".*locus_tag=", "", grep("locus_tag=", readLines(f), value = TRUE))))})
   if(max(nHit) == 0){stop("no reference GFF holds the locus tags of ", argv[2], call. = FALSE)}

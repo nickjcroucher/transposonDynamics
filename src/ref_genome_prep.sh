@@ -4,8 +4,8 @@
 # desc: download genome from ENA downloader and format genome length data
 # in: bash ref_genome_prep.sh [../custom/loc/input.csv] [haploid|diploid]
 # out: data/<accession>.gff, from the 'ref genome <cell>' line of input.csv (accession up to its first '.'),
-#      e.g. data/GCA_000014365.gff; func.r finds it by that accession. The diploid (yeast) GFF is already in raw/
-#      and the image: a second copy in data/ makes func.r stop (two GFFs match)
+#      e.g. data/GCA_000014365.gff (haploid) or data/GCA_000146045.gff (diploid); func.r finds each in data/ by
+#      its accession
 # arg: 2 (optional; defaults ../raw/input.csv haploid)
 # date: 20260622, 20261214
 

@@ -43,7 +43,8 @@ def lsfOpts() {
     "-G ${params.group} -M ${params.mem} -R \"select[${sel}] rusage[mem=${params.mem}] span[hosts=1]\""
 }
 
-// Pull the container and remake data/<ref>-gFitness.csv (ref genome of tnseq.csv's organism), as sangerHPC.sh does before submitting the runs
+// Pull the container and remake data/<ref>-gFitness.csv (ref genome of tnseq.csv's organism), as sangerHPC.sh does before submitting the runs;
+// then check that every cell type in data/input.csv has its GFF and fitness table in data/
 process SETUP {
     tag 'pull container + gFitness'
     queue 'normal'
@@ -62,6 +63,12 @@ process SETUP {
     cd ${pj}/src
     ${params.pull ? "apptainer pull --force transposondynamics_latest.sif docker://ghcr.io/nickjcroucher/transposondynamics:latest" : "test -r transposondynamics_latest.sif"}
     apptainer run --bind ${pj}/data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv
+    # every cell type in input.csv needs data/<accession>.gff and data/<accession>-gFitness.csv
+    for a in \$(grep "^ref genome " ${pj}/data/input.csv | cut -d, -f2 | cut -d. -f1); do
+      for f in ${pj}/data/\$a.gff ${pj}/data/\$a-gFitness.csv; do
+        [[ -s \$f ]] || { echo "missing \$f (ref genome \$a in data/input.csv)" >&2; exit 1; }
+      done
+    done
     """
 
     stub:
