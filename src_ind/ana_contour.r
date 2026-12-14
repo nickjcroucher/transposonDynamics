@@ -16,6 +16,8 @@
 #       raw=../raw              scenario.csv.gz (as stored in git and the container; plain scenario.csv also works), *-tpn.csv and *-host.csv; must be the tables the simulations used (checked, see sif)
 #       sif=../src/transposondynamics_latest.sif   container the simulations ran in; its /raw tables are compared with raw=
 #       logs=../work            simulation logs; searched for the "simulation completed" line of each run
+#       sums=                   folder of run summaries (*.rds, searched recursively): the bundles of pack_runs.sh,
+#                               e.g. sums=../data/sum; when set, runs are read from these instead of data= ana files and logs=
 #       out=../res              output folder
 #       step=5                  generation step of the slider in the interactive plot
 #       logTotal=FALSE          contour lines on the raw (linear) total; TRUE for log10(total + 1)
@@ -30,10 +32,11 @@
 #     holds every generation up to that point; unfinished, missing, unreadable or inconsistent runs are skipped
 #   - "Host population eliminated: gen N"  -> generations N .. max are NA (left out of the replicate means)
 #   - "Transposons eliminated: gen N"      -> generations N .. max have 0 transposons in every host
-# date: 20261207, 20261208, 20261211, 20261214
+# arg: 0 (key=value options above are optional)
+# date: 20261207, 20261208, 20261211, 20261214 (sums=: run summaries, rules shared with ana_condense.r via ana_read.r)
 
 ##### Settings #####
-opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", out = "../res",
+opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", sums = NA, out = "../res",
            step = "5", logTotal = "FALSE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
 for(a in commandArgs(TRUE)){
   kv = strsplit(a, "=", fixed = TRUE)[[1]]
@@ -41,12 +44,14 @@ for(a in commandArgs(TRUE)){
   opt[[kv[1]]] = paste(kv[-1], collapse = "=")
 };rm(a)
 if(is.na(opt$rerun)){opt$rerun = file.path(opt$data, "rerun.csv")}
+if(identical(opt$sums, "")){opt$sums = NA}
 opt$step = max(1, as.integer(opt$step)); opt$cores = max(1, as.integer(opt$cores)); opt$logTotal = as.logical(opt$logTotal)
 
 for(p in c("lattice", "plotly", "jsonlite", "parallel")){
   if(!requireNamespace(p, quietly = TRUE)){stop("R package '", p, "' is missing: install.packages(\"", p, "\")")}
 };rm(p)
 suppressPackageStartupMessages({library(lattice); library(plotly)})
+source("ana_read.r") # rxEnd, endOf(), anaIn(): also used by ana_condense.r for the run summaries (run from src_ind/)
 dir.create(opt$out, showWarnings = FALSE, recursive = TRUE)
 oUt = file.path(opt$out, paste0("ana_contour--", format(Sys.Date(), "%Y%m%d")))
 cat(date(), ": settings", paste(names(opt), unlist(opt), sep = "=", collapse = "; "), "\n")
@@ -115,13 +120,31 @@ gV = gV[sapply(gV, function(v){length(unique(runs[[v]])) > 1})]
 runs$group = if(length(gV) > 0){apply(runs[, gV, drop = FALSE], 1, function(x){paste(gV, trimws(x), sep = " = ", collapse = "; ")})}else{"all runs"}
 cat(date(), ":", nrow(runs), "runs;", length(unique(runs$group)), "parameter group(s):", if(length(gV)) paste(gV, collapse = ", ") else "none", "\n")
 
-##### 2 How each run ended, from the logs #####
+##### 2 How each run ended, from the logs (or from the run summaries) #####
+## COORD: sums= (ana_contour.sh, run_batch.sh step 3) reads the bundle summaries of pack_runs.sh instead of ~700k ana
+##        files and logs; the per-run values are the ones anaIn() / endOf() (ana_read.r) give, so section 3 is the same either way
+sHd = NULL # sums= mode: per run of `runs`, its anaIn() result from the run summaries (NULL: in no summary yet)
+if(!is.na(opt$sums)){
+  f = list.files(opt$sums, pattern = "\\.rds$", recursive = TRUE, full.names = TRUE)
+  cat(date(), ": reading", length(f), "run summaries from", opt$sums, "\n")
+  if(length(f) == 0){stop("No run summaries (*.rds) in ", opt$sums)}
+  s = parallel::mclapply(f, function(x){tryCatch(readRDS(x), error = function(e){NULL})}, mc.cores = opt$cores)
+  i = sapply(s, function(x){!is.list(x) || !is.data.frame(x$runs) || length(x$ana) != nrow(x$runs)})
+  if(any(i)){warning(sum(i), " unreadable run summaries skipped, e.g. ", f[i][1], call. = FALSE); s = s[!i]}
+  lOg = do.call(rbind, lapply(s, `[[`, "runs")); aIn = do.call(c, lapply(s, `[[`, "ana")); rm(s, f)
+  i = order(lOg$mtime); lOg = lOg[i,]; aIn = aIn[i]
+  i = !duplicated(lOg[, c("rep", "sce")], fromLast = TRUE); lOg = lOg[i,]; aIn = aIn[i] # a run in several summaries: its latest log wins
+  i = match(paste(runs$rep, runs$sce), paste(lOg$rep, lOg$sce))
+  sHd = aIn[i]; sHd[is.na(i)] = list(NULL)
+  cat(date(), ":", sum(!is.na(i)), "of", nrow(runs), "runs found in the run summaries\n")
+  runs$logEnd = lOg$end[i]; runs$logGen = lOg$eGen[i]; rm(i, lOg, aIn)
+}else{
 cat(date(), ": reading run endings from", opt$logs, "\n")
 lOg = data.frame(rep = integer(0), sce = integer(0), end = character(0), eGen = integer(0), mtime = numeric(0))
 if(dir.exists(opt$logs)){
   h = suppressWarnings(system2("grep", c("-r", "-H", "-a", "-E", shQuote("simulation completed [0-9]+ - [0-9]+"), shQuote(opt$logs)), stdout = TRUE, stderr = FALSE))
   if(length(h) > 0){
-    m = regmatches(h, regexec("^(.*?):.*?(Transposons eliminated|Host population eliminated)?(?:: gen ([0-9]+);)? *simulation completed ([0-9]+) - ([0-9]+)", h, perl = TRUE))
+    m = regmatches(h, regexec(paste0("^(.*?):", rxEnd), h, perl = TRUE))
     m = do.call(rbind, m[lengths(m) == 6])
     lOg = data.frame(rep = as.integer(m[,5]), sce = as.integer(m[,6]),
                      end = ifelse(m[,3] == "", "completed", ifelse(grepl("^Host", m[,3]), "host", "transposons")),
@@ -134,25 +157,19 @@ if(dir.exists(opt$logs)){
 }else{warning("Log folder ", opt$logs, " not found: only runs whose ana file holds every generation can be used")}
 i = match(paste(runs$rep, runs$sce), paste(lOg$rep, lOg$sce))
 runs$logEnd = lOg$end[i]; runs$logGen = lOg$eGen[i]; rm(i, lOg)
+}
 
 ##### 3 Read the ana files; incomplete or corrupted files are expected while the batch is running #####
-cat(date(), ": reading", nrow(runs), "ana files on", opt$cores, "core(s)\n")
+cat(date(), ":", if(is.null(sHd)) "reading" else "checking", nrow(runs), if(is.null(sHd)) "ana files" else "runs from the run summaries", "on", opt$cores, "core(s)\n")
 rdAna = function(k){
-  f = file.path(opt$data, paste0("ana--", runs$rep[k], "_", runs$sce[k], ".rda"))
-  if(!file.exists(f)){return(list(reason = "no ana file yet"))}
-  e = new.env()
-  r = tryCatch({withCallingHandlers(load(f, envir = e), warning = function(w){stop(conditionMessage(w))}); NULL},
-               error = function(err){paste("unreadable ana file (still being written or corrupted):", conditionMessage(err))})
-  if(!is.null(r)){return(list(reason = r))}
-  if(!is.null(e$sCene) && !identical(c(as.character(e$sCene$transposon), as.integer(e$sCene$host)), c(sCe$transposon[runs$sce[k]], sCe$host[runs$sce[k]]))){ # scenario row the run used vs opt$raw
-    return(list(reason = NA, tableMismatch = paste0("run ", runs$rep[k], "-", runs$sce[k], " used transposon ", e$sCene$transposon, " / host row ", e$sCene$host,
+  a = if(is.null(sHd)){anaIn(file.path(opt$data, paste0("ana--", runs$rep[k], "_", runs$sce[k], ".rda")))}else{sHd[[k]]}
+  if(is.null(a)){return(list(reason = "in no bundle summary yet (running, or not packed yet)"))}
+  if(!is.null(a$sCene) && !identical(c(a$sCene$transposon, a$sCene$host), c(sCe$transposon[runs$sce[k]], sCe$host[runs$sce[k]]))){ # scenario row the run used vs opt$raw
+    return(list(reason = NA, tableMismatch = paste0("run ", runs$rep[k], "-", runs$sce[k], " used transposon ", a$sCene$transposon, " / host row ", a$sCene$host,
                                                     ", scenario.csv says ", sCe$transposon[runs$sce[k]], " / ", sCe$host[runs$sce[k]])))
   }
-  x = e$rec.tpnCount
-  if(!is.matrix(x) || !is.numeric(x) || nrow(x) < 1){return(list(reason = "ana file has no rec.tpnCount matrix"))}
-  nG = nrow(x)
-  done = sum(cumprod(rowSums(is.na(x)) == 0)) # generations recorded, from generation 0 onward
-  tot = rowSums(x); fre = rowMeans(x == 0)
+  if(!is.na(a$reason)){return(list(reason = a$reason))}
+  nG = a$nG; done = a$done; tot = a$tot; fre = a$fre
   end = runs$logEnd[k]; eG = runs$logGen[k]
   if(done == nG){
     st = "completed"
@@ -166,9 +183,9 @@ rdAna = function(k){
   }else{
     return(list(reason = paste0("unfinished: ", done, " of ", nG, " generations")))
   }
-  list(reason = NA, status = st, nG = nG, nHost = ncol(x), tot = tot, fre = fre)
+  list(reason = NA, status = st, nG = nG, nHost = a$nHost, tot = tot, fre = fre)
 }
-aNa = parallel::mclapply(seq_len(nrow(runs)), rdAna, mc.cores = opt$cores, mc.preschedule = FALSE)
+aNa = parallel::mclapply(seq_len(nrow(runs)), rdAna, mc.cores = opt$cores, mc.preschedule = !is.null(sHd)) # file reads: one at a time per worker; summaries: in memory, in blocks
 bad = sapply(aNa, function(x){inherits(x, "try-error") || is.null(x$reason) && is.null(x$tot)})
 if(any(bad)){aNa[bad] = lapply(aNa[bad], function(x){list(reason = paste("worker failed:", as.character(x)))})}
 i0 = unlist(lapply(aNa, `[[`, "tableMismatch")); if(length(i0) > 0){tblErr(paste(length(i0), "run(s) used another scenario row"), i0[1])}; rm(i0)

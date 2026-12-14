@@ -8,8 +8,8 @@ The pipeline, from sequencing reads to maps across a batch of runs:
 
 1. **Tn-seq reads → gene counts.** [TraDIS2counts](https://github.com/ph-u/TraDIS2counts) maps the reads and counts insertions per gene. The counts become a `locus_tag,count` table (`data/tnseq.csv`; for yeast SATAY data, `src_ind/satay_tnseq.sh` makes it).
 2. **Gene counts → gene fitness.** `src/gFitness.r` writes `data/<ref>-gFitness.csv`, where `<ref>` is the accession on that organism's `ref genome` line of `input.csv` (e.g. `data/GCA_000014365-gFitness.csv`).
-3. **Simulation.** `src/simulate.r` runs in the container, one run per `seed index,scenario number` line of `data/rerun.csv` (`sangerHPC.sh`, or `src_ind/tpnMassRun.nf` for large batches). Each run reads its host's reference GFF and fitness table and writes `data/tPn--*.rda` and `data/ana--*.rda`, and its log to `work/`.
-4. **Batch maps.** `src_ind/ana_contour.sh` runs `ana_contour.r`, which reads the `ana` files and logs and writes contour maps to `res/`.
+3. **Simulation.** `src/simulate.r` runs in the container, one run per `seed index,scenario number` line of `data/rerun.csv`. Each run reads its host's reference GFF and fitness table and writes `tPn--*.rda`, `ana--*.rda` and a log. Small batches: `sangerHPC.sh` (files in `data/` and `work/`). Large batches: `src_ind/run_batch.sh` → `tpnMassRun.nf` (one LSF job per run, `sim_run.sh`, on node-local disk) → `pack_runs.sh`, which packs finished runs into bundles of 2,000: a summary in `data/sum/` and a tar of every output in `data/arc/`.
+4. **Batch maps.** `src_ind/ana_contour.sh` runs `ana_contour.r`, which reads the bundle summaries (or, for small batches, the `ana` files and logs) and writes contour maps to `res/`.
 
 - [Quick start](#quick-start)
 - [How the model works](#how-the-model-works)
@@ -50,20 +50,33 @@ apptainer run --bind $PWD/../data:/data --pwd /src transposondynamics_latest.sif
 
 On the Sanger farm, `sangerHPC.sh` pulls the container image and submits one job array task per line of `data/rerun.csv` (`bsub < sangerHPC.sh`).
 
-For large batches, `src_ind/tpnMassRun.nf` (Nextflow) does the same with LSF job arrays of 1,111 runs. It keeps at most 9,999 runs queued (running plus pending; each run of an array counts) and submits the next array as soon as 1,111 slots are free. A failed run is retried as a single job. The array size and the cap are `params.arraySize` and `params.queueCap` in `src_ind/nextflow.config` (keep the cap a multiple of the array size). Each job uses absolute paths and checks that it can see the project folder, so a node that starts it in `/tmp` makes it fail and be retried, not lost. A run that fails every attempt (`--retries`, default 2) is written to `data/rerun_failed.csv`, ready to resubmit. Run it from `src_ind/` as its own long job, in `basement` (no run-time limit: a batch of hundreds of thousands of runs outlasts `week`'s 7 days); `src_ind/nextflow.config` sets the queue cap and is read automatically:
+For large batches, use `src_ind/run_batch.sh`. It keeps the batch inside the team377f lustre file quota (5.3 million files, shared by the team), which hundreds of thousands of runs at 4 files each would exceed. It works in three steps:
+
+1. **Quota check.** `lfs quota -g team377f`: the team's free files against the most the batch holds at once (about 20 per queued job).
+2. **Simulations.** `tpnMassRun.nf` (Nextflow) submits one LSF job per run (`sim_run.sh`), at most 9,999 queued at once (`params.queueCap` in `src_ind/nextflow.config`). Each run works on its node's local disk, as runs take from minutes to about 4 days. When it ends it leaves one file on lustre, `data/stage/<batch>/<rep>_<sce>-<job>.tar`, with every output (`ana--*.rda`, `ana--*.pdf`, `tPn--*.rda`, the log `pj02-nf-<rep>_<sce>.log`) and the run's summary for `ana_contour.r`. Every `--every` seconds `run_batch.sh` calls `pack_runs.sh`. It merges staged runs into bundles of `--bundle` runs (2 files each: `data/arc/<batch>/bundle-*.tar`, `data/sum/<batch>/bundle-*.rds`), adds the finished runs to `data/sum/<batch>/done.csv`, and removes Nextflow's task folders of ended jobs. It then checks the quota: below `--floor` free files it warns, below `--stop` it stops Nextflow cleanly.
+3. **Contour maps.** After the last run and the last bundle, `bsub -K < ana_contour.sh` reads `data/sum/`.
+
+`<batch>` is the run list's name, e.g. `rerun`. A run without a completion line is retried (`--retries`, default 2), and every attempt is staged, so its log is kept. Runs that never finished are written to `data/<batch>_failed.csv` when the pipeline ends cleanly. Every path is absolute, and a job that cannot see the project folder fails and is retried.
+
+**Restarts.** Run the same command again at any point (tmux host rebooted, quota stop, Ctrl-C). Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3.
+
+Run it from `src_ind/` inside a `tmux` session on the head node. Detach with Ctrl-b d; closing the window stops the batch.
 
 ```bash
-module load nextflow/25.10.4
-bsub -q basement -G ph17g -M 8000 -R "select[mem>8000] rusage[mem=8000]" -o ../work/tpnMassRun-%J.o -e ../work/tpnMassRun-%J.e "NXF_OPTS='-Xms1g -Xmx6g' nextflow run tpnMassRun.nf -resume"
+tmux new -s pj02
+cd src_ind && module load nextflow/25.10.4
+bash run_batch.sh                                        # whole batch, then ana_contour.sh
+bash run_batch.sh -- --rerun ../data/rerun_failed.csv    # runs that did not finish, as a batch of their own
+bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc   # bundle tars on NFS instead of lustre
 ```
 
-Each run's log is `work/pj02-nf-<replicate>_<scenario>.log`, which `ana_contour.r` reads. If the driver job stops, the same command resumes without rerunning finished runs. Options: `--rerun` (run list, default `data/rerun.csv`), `--pull false` (keep the current container), `--queue`, `--mem`, `--retries`, `--exclude 'node-a node-b'` (hosts to avoid).
+`run_batch.sh` options: `--floor` (warn below this many free files, 50,000), `--stop` (stop Nextflow below this, 20,000), `--share` (largest share of the free files the batch may hold, 0.5), `--every` (seconds between packing rounds, 600), `--bundle` (runs per bundle, 2,000), `--no-contour`, `--contour-only`. `tpnMassRun.nf` options go after `--`: `--rerun` (run list, default `data/rerun.csv`), `--batch`, `--stage`, `--sum`, `--arc` (folders), `--pull false` (keep the current container), `--queue` (default `week`), `--mem` (MB per run), `--retries`, `--exclude 'node-a node-b'` (hosts to avoid). The log is `work/run_batch-<date>.log`. To look at one run, find its bundle tar in `data/arc/` and extract the run's own tar from it. `pack_runs.sh` can also be run by hand (see its header).
 
 ### Minimal directory layout
 
 The model runs inside the Apptainer image (`transposondynamics_latest.sif`, pulled from `ghcr.io/nickjcroucher/transposondynamics`). The image holds the model scripts (`/src`) and the scenario tables (`/raw`, built from this repository), so a simulation needs only the image and a `data/` folder, which is mounted into the container as `/data`. `ana_contour.r` runs outside the container, so it needs its own copy of the scenario tables in `raw/`; it checks them against the image's `/raw`, since scenario numbers mean nothing without the tables the runs used. The scripts find their files through paths relative to their own folder (`../data`, `../work`, `../res`, `../raw`), so these folders sit side by side under one project folder.
 
-The two pipelines normally run one after the other in the same project folder: the simulations (`sangerHPC.sh`, or `tpnMassRun.nf` for large batches), then the contour maps (`ana_contour.sh`). Tags show which one uses each item: **[sim]** simulation, **[ana]** `ana_contour.sh`.
+The two pipelines normally run one after the other in the same project folder: the simulations (`sangerHPC.sh`, or `run_batch.sh` for large batches), then the contour maps (`ana_contour.sh`; `run_batch.sh` submits it itself). Tags show which one uses each item: **[sim]** simulation, **[ana]** `ana_contour.sh`.
 
 ```text
 project/
@@ -73,7 +86,11 @@ project/
 │   ├── sangerHPC.sh                    [sim] job-array submission: bsub < sangerHPC.sh
 │   └── sangerHPC_child.sh              [sim] one array task
 ├── src_ind/
-│   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver, instead of sangerHPC.sh for large batches
+│   ├── run_batch.sh                    [sim, ana] large batches: quota check, tpnMassRun.nf + pack_runs.sh, then ana_contour.sh
+│   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver: one LSF job per run, at most 9,999 queued
+│   ├── sim_run.sh, ana_condense.r      [sim] one run on node-local disk, staged as 1 file with its summary
+│   ├── pack_runs.sh, ana_bundle.r      [sim] staged runs -> bundles (tar + merged summary), done.csv
+│   ├── ana_read.r                      [sim, ana] reads a run's log and ana file (shared by ana_condense.r and ana_contour.r)
 │   ├── ana_contour.sh                  [ana] bsub < ana_contour.sh
 │   └── ana_contour.r                   [ana]
 ├── raw/                                [ana] from this repository, same version as the image (the simulations use the image's /raw)
@@ -88,13 +105,16 @@ project/
 │   ├── GCA_000146045.gff               [sim] diploid reference genome (S. cerevisiae S288C), from ref_genome_prep.sh ... diploid
 │   ├── GCA_000146045-gFitness.csv      [sim] diploid gene fitness, from SATAY counts (satay_fit.sh)
 │   ├── rerun.csv                       [sim, ana] the batch: "seed index,scenario number" per line; the runs to map
-│   └── ana--*.rda, tPn--*.rda          [sim → ana] written by the runs; ana_contour.r reads the ana files (and a few
+│   ├── stage/<batch>/                  [sim] run_batch.sh: one file per ended run until packed; claims/ of running jobs
+│   ├── sum/<batch>/bundle-*.rds        [sim → ana] run_batch.sh: one summary per bundle, read by ana_contour.r (sums=); done.csv
+│   ├── arc/<batch>/bundle-*.tar        [sim] run_batch.sh: every output of every run of a bundle
+│   └── ana--*.rda, tPn--*.rda          [sim → ana] sangerHPC.sh: written by each run; ana_contour.r reads the ana files (and a few
 │                                                   tPn files for the table check when there is no image)
-├── work/                               [sim → ana] job logs; ana_contour.r finds each run's "simulation completed" line here
+├── work/                               [sim → ana] job logs (sangerHPC.sh: ana_contour.r finds each run's "simulation completed" line here)
 └── res/                                [ana] output, created by ana_contour.sh
 ```
 
-Each run writes `data/tPn--<seed>_<scenario>.rda` (simulation record), `data/ana--<seed>_<scenario>.rda` (summary) and `data/ana--<seed>-<scenario>.pdf` (plots), and its log goes to `work/`.
+Each run writes `tPn--<seed>_<scenario>.rda` (simulation record), `ana--<seed>_<scenario>.rda` (summary) and `ana--<seed>-<scenario>.pdf` (plots), and a log: in `data/` and `work/` with `sangerHPC.sh`, inside its bundle's tar with `run_batch.sh`.
 
 ### Requirements
 
@@ -279,7 +299,7 @@ The total is shown on a linear scale by default (`logTotal=TRUE` switches to log
 
 Plotly can't draw a 3D surface through missing points. So when some x-y-z combinations have no finished runs yet, they're filled with the mean of their neighbours for the surfaces only, and the page says how many. The markers and hover values always show the real data.
 
-On farm22 (normal queue, 4 cores, 4 GB), from `src_ind/`:
+On farm22 (week queue, 4 cores, 32 GB; it reads the bundle summaries in `data/sum/`, `sums=../data/sum`), from `src_ind/`. `run_batch.sh` submits it itself after the simulations; by hand it maps the runs packed so far:
 
 ```bash
 bsub < ana_contour.sh
@@ -299,6 +319,7 @@ Rscript ana_contour.r step=10 cores=4
 | `raw` | `../raw` | `scenario.csv.gz` (or a plain `scenario.csv`) and the transposon and host templates; must be the same tables the simulations used (checked, see below) |
 | `sif` | `../src/transposondynamics_latest.sif` | Container the simulations ran in; its `/raw` tables are compared with `raw` |
 | `logs` | `../work` | Simulation logs, searched for each run's `simulation completed` line |
+| `sums` | none (`ana_contour.sh`: `../data/sum`) | Folder of run summaries (`*.rds`, searched recursively): the bundles of `pack_runs.sh`; when set, runs are read from these instead of `data` and `logs` |
 | `out` | `../res` | Output folder |
 | `step` | `5` | Generation step of the generation slider in the interactive plot |
 | `logTotal` | `FALSE` | Show the raw (linear) total; `TRUE` for log10(total + 1) |
@@ -506,7 +527,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness.r`, `src/ref_genome_prep.sh` | Gene fitness from Tn-seq; reference GFF download |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver, at most 9,999 jobs queued), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` / `satay_fit.sh` (SATAY yeast data → diploid gene fitness) |
+| `src_ind/` | `run_batch.sh` (large batches inside the file quota), `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver: one job per run, at most 9,999 queued), `sim_run.sh` / `ana_condense.r` (one run and its summary), `pack_runs.sh` / `ana_bundle.r` (bundles), `ana_read.r` (shared run reader), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` / `satay_fit.sh` (SATAY yeast data → diploid gene fitness) |
 | `src_ind/p_f_fig_pipeline.r`, `src_ind/p_f_fig_pipeline_SI.r` | Publication figures of the TraDIS2counts pipeline and the model: main text (`res/fig_pipeline.{pdf,png}`) and Supplementary Information (`res/fig_pipeline_SI.{pdf,png}`). Run from `src_ind/`: `Rscript p_f_fig_pipeline.r [outDir]` |
 | `src_ind/p_f_20260904_tpnEqm.r`, `src_ind/p_f_20260904_tpnEqm-comHist.r` | Recombination-machinery genes hit by transposons per generation, and how surviving and eliminated populations compare |
 | `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |
