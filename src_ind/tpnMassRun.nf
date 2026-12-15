@@ -11,7 +11,8 @@
 //           restart never reruns a finished run nor doubles a running one, even without Nextflow's cache
 //       Step 2 of 3 in run_batch.sh (1 quota check -> 2 this pipeline + pack_runs.sh -> 3 ana_contour.sh).
 // in: from src_ind/ (src_ind/nextflow.config is read automatically):
-//       bash run_batch.sh -- [--option value ...]                    (usual)
+//       bsub < run_batch.bsub                                        (usual: driver job, see run_batch.bsub)
+//       bash run_batch.sh -- [--option value ...]                    (the same in the foreground, e.g. in tmux)
 //       nextflow run tpnMassRun.nf -resume [--option value ...]      (this step alone; then nothing is packed: run
 //                                                                     pack_runs.sh by hand, see its header)
 //     options: --rerun ../data/rerun.csv   runs, "replicate,scenario" per line, no header

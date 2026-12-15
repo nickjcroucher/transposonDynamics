@@ -18,8 +18,12 @@
 #       finished before is skipped.
 # in: from src_ind/, inside tmux (detach with Ctrl-b d; closing the window stops the batches):
 #       tmux new -s pj02
-#       module load nextflow/25.10.4
+#       cd /lustre/scratch125/pam/teams/team377/ph17/pj02/src_ind
 #       bash christmasRun.sh [options] [-- run_batch.sh options]
+#     (nextflow is put on PATH below if it is not there already)
+#     The main batch takes weeks, so it can be left to LSF instead of tmux: run the special batches here
+#       (--only xmas1 --only xmas2 --no-maps), submit the main one as its own driver job (bsub < run_batch.bsub,
+#       which survives reboots and hands over at the queue's run limit), then map everything with --maps-only.
 #     options: --only xmas1|xmas2|main   one batch only (repeatable)
 #              --no-prep                 skip step 0 (container and fitness tables already in place)
 #              --no-maps                 skip step 4
@@ -27,6 +31,7 @@
 #     e.g. bash christmasRun.sh                       everything, in the order above
 #          bash christmasRun.sh --only xmas1 --only xmas2     the two special batches only
 #          bash christmasRun.sh --maps-only            remap what has been packed so far
+#          bash christmasRun.sh --only main            the main batch only (weeks; see run_batch.bsub above)
 #          bash christmasRun.sh -- --bundle 5000       passed on to run_batch.sh (and, after a further --, to tpnMassRun.nf)
 # needs in data/ (copied from the repository with the scripts; made by src/setScenario.r):
 #       input.csv tnseq.csv <ref>.gff rerun.csv rerun-evolving.csv rerun-xmas.csv
@@ -56,6 +61,8 @@ mkdir -p ../work ../res
 lg=../work/christmasRun-$(date +%Y%m%d).log
 exec > >(tee -a "$lg") 2>&1
 say(){ echo "$(date '+%F %T') christmasRun: $*"; }
+# COORD: the same farm-wide copy run_batch.bsub falls back to, used only when nextflow is not already on PATH
+command -v nextflow > /dev/null || export PATH="/data/pam/installs/packages/nextflow/v25.10.4_nextflow_manual_21_10_2026/nextflow:$PATH"
 wanted(){ local b; for b in "${only[@]}"; do [[ $b == "$1" ]] && return 0; done; return 1; }
 
 ##### 0 Prep: container, gene fitness tables and the settings file of each special batch #####

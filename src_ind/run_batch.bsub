@@ -1,0 +1,38 @@
+#!/bin/env bash
+# author: ph-u (drafted with Claude)
+# script: run_batch.bsub
+# desc: farm22 LSF driver job for the whole batch: all simulations in data/rerun.csv (tpnMassRun.nf, one LSF job per
+#       run, packed as they end by pack_runs.sh), then the contour maps (ana_contour.sh), via run_batch.sh.
+#       Runs in the basement queue (30-day limit). If the batch is not done 2 h before that limit, LSF warns the job
+#       (USR2): it stops submitting, leaves running simulations to finish, and submits this file again; the next
+#       driver carries on where this one stopped. One driver at a time (lock); a second one waits for the first.
+# in: from src_ind/ (in tmux or any shell; the batch does not need the shell after bsub returns):
+#       cd /lustre/scratch125/pam/teams/team377/ph17/pj02/src_ind && bsub < run_batch.bsub
+#     with run_batch.sh options (own options, then -- and tpnMassRun.nf options):
+#       RB_ARGS="--bundle 4000 -- --rerun ../data/rerun_failed.csv" bsub < run_batch.bsub
+#     follow: tail -f ../work/run_batch-$(date +%Y%m%d).log      stop everything: bkill -J pj02batch
+# out: as run_batch.sh; LSF job log work/run_batch-<job>.{o,e}
+# arg: 0
+# date: 20261214
+
+#BSUB -q basement
+#BSUB -G ph17g
+#BSUB -J pj02batch
+#BSUB -W 43200
+#BSUB -wa USR2
+#BSUB -wt 120
+#BSUB -n 2
+#BSUB -M 12000
+#BSUB -R "select[mem>12000] rusage[mem=12000] span[hosts=1]"
+#BSUB -o ../work/run_batch-%J.o
+#BSUB -e ../work/run_batch-%J.e
+
+# COORD: -W 43200 min is the basement maximum (30 days); -wa USR2 -wt 120: LSF sends USR2 120 min before it, which
+#        run_batch.sh answers by handing over to a new driver (RB_JOBFILE). Memory: Nextflow (-Xmx6g) + packing in R.
+src=${LS_SUBCWD:-$PWD} # LSF starts the job in the folder bsub ran in: src_ind/
+[[ -r $src/run_batch.sh && -r $src/tpnMassRun.nf ]] || { echo "Submit from src_ind/: cd .../pj02/src_ind && bsub < run_batch.bsub" >&2; exit 1; }
+# COORD: bsub passes the submitting shell's PATH on; if nextflow is not on it, use the farm-wide copy
+command -v nextflow > /dev/null || export PATH="/data/pam/installs/packages/nextflow/v25.10.4_nextflow_manual_21_10_2026/nextflow:$PATH"
+export RB_JOBFILE=$src/run_batch.bsub RB_ARGS=${RB_ARGS:-} # COORD: what run_batch.sh resubmits on USR2, with the same options
+# shellcheck disable=SC2086 # RB_ARGS is a list of options
+exec bash "$src/run_batch.sh" --lock-wait 7200 $RB_ARGS

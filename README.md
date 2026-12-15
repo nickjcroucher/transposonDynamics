@@ -59,19 +59,29 @@ For large batches, use `src_ind/run_batch.sh`. It keeps the batch inside the tea
 
 `<batch>` is the run list's name, e.g. `rerun`. A run without a completion line is retried (`--retries`, default 2), and every attempt is staged, so its log is kept. Runs that never finished are written to `data/<batch>_failed.csv` when the pipeline ends cleanly. Every path is absolute, and a job that cannot see the project folder fails and is retried.
 
-**Restarts.** Run the same command again at any point (tmux host rebooted, quota stop, Ctrl-C). Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3.
+**Restarts.** Run the same command again at any point (driver job ended, host rebooted, quota pause, Ctrl-C). Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3. Only one coordinator runs at a time (lock file `work/.run_batch.lock`).
 
-Run it from `src_ind/` inside a `tmux` session on the head node. Detach with Ctrl-b d; closing the window stops the batch.
+Usually `run_batch.sh` is left to LSF, as the driver job `run_batch.bsub` (basement queue, 30-day limit). Two hours before that limit LSF warns the job (`USR2`): it stops submitting, leaves the running simulations to finish, and submits itself again, so a batch of any length carries on without anyone watching.
+
+```bash
+cd src_ind && bsub < run_batch.bsub                      # whole batch, then ana_contour.sh
+RB_ARGS="-- --rerun ../data/rerun_failed.csv" bsub < run_batch.bsub   # runs that did not finish, as a batch of their own
+tail -f ../work/run_batch-$(date +%Y%m%d).log            # follow it
+bkill -s USR1 -J pj02batch                               # pause: no new runs, running ones finish
+bkill -J pj02batch                                       # stop everything
+```
+
+The same thing in the foreground, from `src_ind/` inside a `tmux` session on the head node (detach with Ctrl-b d; closing the window stops the batch):
 
 ```bash
 tmux new -s pj02
-cd src_ind && module load nextflow/25.10.4
+cd src_ind
 bash run_batch.sh                                        # whole batch, then ana_contour.sh
 bash run_batch.sh -- --rerun ../data/rerun_failed.csv    # runs that did not finish, as a batch of their own
 bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc   # bundle tars on NFS instead of lustre
 ```
 
-`run_batch.sh` options: `--floor` (warn below this many free files, 50,000), `--stop` (stop Nextflow below this, 20,000), `--share` (largest share of the free files the batch may hold, 0.5), `--every` (seconds between packing rounds, 600), `--bundle` (runs per bundle, 2,000), `--no-contour`, `--contour-only`. `tpnMassRun.nf` options go after `--`: `--rerun` (run list, default `data/rerun.csv`), `--batch`, `--stage`, `--sum`, `--arc` (folders), `--pull false` (keep the current container), `--queue` (default `week`), `--mem` (MB per run), `--retries`, `--exclude 'node-a node-b'` (hosts to avoid). The log is `work/run_batch-<date>.log`. To look at one run, find its bundle tar in `data/arc/` and extract the run's own tar from it. `pack_runs.sh` can also be run by hand (see its header).
+`run_batch.sh` options: `--floor` (warn below this many free files, 50,000), `--stop` (stop Nextflow below this, 20,000), `--share` (largest share of the free files the batch may hold, 0.5), `--every` (seconds between packing rounds, 600), `--bundle` (runs per bundle, 2,000), `--lock-wait` (seconds to wait for another coordinator, 0; the driver job uses 7,200), `--no-contour`, `--contour-only`. `tpnMassRun.nf` options go after `--`: `--rerun` (run list, default `data/rerun.csv`), `--batch`, `--stage`, `--sum`, `--arc` (folders), `--pull false` (keep the current container), `--queue` (default `week`), `--mem` (MB per run), `--retries`, `--exclude 'node-a node-b'` (hosts to avoid). The log is `work/run_batch-<date>.log`. To look at one run, find its bundle tar in `data/arc/` and extract the run's own tar from it. `pack_runs.sh` can also be run by hand (see its header).
 
 ### Special batches (`christmasRun.sh`)
 
@@ -79,7 +89,7 @@ bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc   # bundle tars on NFS in
 
 ```bash
 tmux new -s pj02
-cd src_ind && module load nextflow/25.10.4
+cd src_ind
 bash christmasRun.sh                              # everything, in the order below
 bash christmasRun.sh --only xmas1 --only xmas2    # the two special batches only
 bash christmasRun.sh --maps-only                  # remap what has been packed so far
@@ -96,6 +106,8 @@ bash christmasRun.sh --maps-only                  # remap what has been packed s
 Both special batches run the same 360 runs (`data/rerun-xmas.csv`) and differ only in their gene fitness table, so they are kept apart by batch name: `data/sum/xmas1/` and `data/sum/xmas2/`, mapped to `res/ana_contour--<date>-xmas1.*` and `...-xmas2.*`.
 
 A batch runs on its own settings file, which is how it gets its own fitness table: `christmasRun.sh` copies `data/input.csv` to `data/input-xmas1.csv` and `data/input-xmas2.csv` with the `gene fitness` line pointing at `gFitness-flat.csv` or `gFitness-full.csv`, and passes it as `tpnMassRun.nf --input` (with `--fitness false`, which keeps the tables in `data/` as step 0 made them). `sim_run.sh` copies that file, the GFFs and every `*-gFitness*.csv` to the node, and `func.r` builds the table name from the `gene fitness` line and the cell type's accession.
+
+The main batch runs for weeks, so it can be left to LSF instead of `tmux`: run the special batches here (`--only xmas1 --only xmas2 --no-maps`), submit the main one as its own driver job (`bsub < run_batch.bsub`), then map everything with `bash christmasRun.sh --maps-only`.
 
 `christmasRun.sh` needs these in `data/`: `input.csv`, `tnseq.csv`, the GFFs, and the run lists `rerun.csv`, `rerun-evolving.csv` and `rerun-xmas.csv` from `setScenario.r`. Its log is `work/christmasRun-<date>.log`; each batch also keeps its own `work/run_batch-<date>.log`.
 
@@ -115,6 +127,7 @@ project/
 ├── src_ind/
 │   ├── christmasRun.sh                 [sim, ana] every batch in turn (special batches, then the main one) and a map per batch
 │   ├── run_batch.sh                    [sim, ana] large batches: quota check, tpnMassRun.nf + pack_runs.sh, then ana_contour.sh
+│   ├── run_batch.bsub                  [sim, ana] LSF driver job for run_batch.sh: bsub < run_batch.bsub
 │   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver: one LSF job per run, at most 9,999 queued
 │   ├── sim_run.sh, ana_condense.r      [sim] one run on node-local disk, staged as 1 file with its summary
 │   ├── pack_runs.sh, ana_bundle.r      [sim] staged runs -> bundles (tar + merged summary), done.csv
@@ -593,7 +606,7 @@ Don't put access tokens in the git remote URL (`https://user:token@github.com/..
 | `src/gFitness_special.r` | The flat and full gene fitness tables of the special batches, from the measured one |
 | `src/simMaster.sh`, `src/sangerHPC.sh`, `src/sangerHPC_child.sh` | Batch and LSF job-array runners (Apptainer) |
 | `src/test_simulation.r` | Test suite |
-| `src_ind/` | `christmasRun.sh` (every batch in turn, each with its own map), `run_batch.sh` (large batches inside the file quota), `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver: one job per run, at most 9,999 queued), `sim_run.sh` / `ana_condense.r` (one run and its summary), `pack_runs.sh` / `ana_bundle.r` (bundles), `ana_read.r` (shared run reader), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` / `satay_fit.sh` (SATAY yeast data → diploid gene fitness) |
+| `src_ind/` | `christmasRun.sh` (every batch in turn, each with its own map), `run_batch.sh` + `run_batch.bsub` (large batches inside the file quota, as an LSF driver job), `tpnMassRun.nf` + `nextflow.config` (Nextflow LSF driver: one job per run, at most 9,999 queued), `sim_run.sh` / `ana_condense.r` (one run and its summary), `pack_runs.sh` / `ana_bundle.r` (bundles), `ana_read.r` (shared run reader), and analyses across runs and individuals, including `ana_contour.r` / `ana_contour.sh` (batch contour maps), and `satay_download.sh` / `satay_tnseq.sh` / `satay_fit.sh` (SATAY yeast data → diploid gene fitness) |
 | `src_ind/p_f_fig_pipeline.r`, `src_ind/p_f_fig_pipeline_SI.r` | Publication figures of the TraDIS2counts pipeline and the model: main text (`res/fig_pipeline.{pdf,png}`) and Supplementary Information (`res/fig_pipeline_SI.{pdf,png}`). Run from `src_ind/`: `Rscript p_f_fig_pipeline.r [outDir]` |
 | `src_ind/p_f_20260904_tpnEqm.r`, `src_ind/p_f_20260904_tpnEqm-comHist.r` | Recombination-machinery genes hit by transposons per generation, and how surviving and eliminated populations compare |
 | `satay/` | SATAY reads and TraDIS2counts results (made by `satay_download.sh`; not in git) |
