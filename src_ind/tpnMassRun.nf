@@ -19,7 +19,11 @@
 //              --stage <pj>/data/stage/<batch>   per-run files waiting to be packed, and claims of running jobs
 //              --sum   <pj>/data/sum/<batch>     bundle summaries (ana_contour.r sums=) and done.csv
 //              --arc   <pj>/data/arc/<batch>     bundle tars (any folder the farm nodes can write, e.g. on NFS)
-//              --pull true   pull the container and remake data/<ref>-gFitness.csv first (as sangerHPC.sh)
+//              --input <pj>/data/input.csv   simulation settings of this batch; its 'gene fitness' line names the
+//                            fitness table every run reads, so a batch can run on its own table (christmasRun.sh)
+//              --pull true   pull the container first (as sangerHPC.sh)
+//              --fitness true   remake data/<ref>-gFitness.csv from data/tnseq.csv; false keeps the tables in data/
+//                            as they are (the special tables of src/gFitness_special.r)
 //              --queue week  --mem 8000  --group ph17g   LSF queue, memory (MB) and user group per run
 //              --retries 2   extra attempts for a run that ends without its completion line
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
@@ -27,7 +31,7 @@
 //      data/<batch>_failed.csv  runs that ended without a completion line after every attempt, in rerun.csv format
 //      <pj>/nf-work  Nextflow task folders (~9 files per job), removed by pack_runs.sh soon after each job ends
 // arg: 0 (options above are optional)
-// date: 20261214
+// date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table)
 
 nextflow.enable.dsl = 2
 
@@ -37,7 +41,9 @@ params.batch    = null                        // default: rerun file name withou
 params.stage    = null                        // default: <pj>/data/stage/<batch>
 params.sum      = null                        // default: <pj>/data/sum/<batch>
 params.arc      = null                        // default: <pj>/data/arc/<batch>
+params.input    = null                        // default: <pj>/data/input.csv
 params.pull     = true
+params.fitness  = true
 params.queue    = 'week'
 params.mem      = 8000
 params.group    = 'ph17g'
@@ -62,7 +68,8 @@ def liveJobs() {
     } catch( Exception e ) { return [] as Set }
 }
 
-// Pull the container and remake data/<ref>-gFitness.csv, then check every cell type in data/input.csv has its GFF and fitness table.
+// Pull the container and (--fitness) remake data/<ref>-gFitness.csv, then check every cell type of the batch's input
+// file has its GFF and the fitness table that file names.
 // COORD: these input files stay in data/ on lustre; sim_run.sh copies them to each node's local disk.
 process SETUP {
     tag 'pull container + gFitness'
@@ -70,7 +77,7 @@ process SETUP {
     clusterOptions { lsfOpts() }
 
     input:
-    val pj
+    tuple val(pj), val(input)
 
     output:
     val true
@@ -81,10 +88,11 @@ process SETUP {
     mkdir -p ${pj}/data ${pj}/work
     cd ${pj}/src
     ${params.pull ? "apptainer pull --force transposondynamics_latest.sif docker://ghcr.io/nickjcroucher/transposondynamics:latest" : "test -r transposondynamics_latest.sif"}
-    apptainer run --bind ${pj}/data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/input.csv ../data/tnseq.csv
-    for a in \$(grep "^ref genome " ${pj}/data/input.csv | cut -d, -f2 | cut -d. -f1); do
-      for f in ${pj}/data/\$a.gff ${pj}/data/\$a-gFitness.csv; do
-        [[ -s \$f ]] || { echo "missing \$f (ref genome \$a in data/input.csv)" >&2; exit 1; }
+    ${params.fitness ? "apptainer run --bind ${pj}/data:/data --pwd /src transposondynamics_latest.sif Rscript gFitness.r ../data/\$(basename ${input}) ../data/tnseq.csv" : "echo 'gene fitness tables in data/ kept as they are (--fitness false)'"}
+    fit=\$(grep "^gene fitness," ${input} | cut -d, -f2) # e.g. ../data/gFitness-flat.csv -> <ref>-gFitness-flat.csv
+    for a in \$(grep "^ref genome " ${input} | cut -d, -f2 | cut -d. -f1); do
+      for f in ${pj}/data/\$a.gff ${pj}/data/\$a-\$(basename \$fit); do
+        [[ -s \$f ]] || { echo "missing \$f (ref genome \$a in \$(basename ${input}))" >&2; exit 1; }
       done
     done
     """
@@ -105,14 +113,14 @@ process SIM {
     errorStrategy { task.attempt <= params.retries ? 'retry' : 'ignore' } // given-up runs go to <batch>_failed.csv
 
     input:
-    tuple val(rep), val(sce), val(pj), val(stage), val(ready)
+    tuple val(rep), val(sce), val(pj), val(stage), val(input), val(ready)
 
     output:
     val "${rep},${sce}"
 
     script:
     """
-    bash ${projectDir}/sim_run.sh ${pj} ${stage} ${rep} ${sce} ${task.attempt}
+    bash ${projectDir}/sim_run.sh ${pj} ${stage} ${rep} ${sce} ${task.attempt} ${input}
     """
 
     stub:
@@ -147,10 +155,12 @@ workflow {
     if( claims.exists() ) {
         claims.eachFile { c -> if( live.contains(c.text.trim()) ) { held << c.name.replace('_', ',') } }
     }
-    log.info "tpnMassRun: project ${pj}; runs ${rerun}; batch ${batch}; queue ${params.queue}; at most ${params.queueCap} jobs queued"
+    log.info "tpnMassRun: project ${pj}; runs ${rerun}; batch ${batch}; settings ${params.input ?: 'data/input.csv'}; queue ${params.queue}; at most ${params.queueCap} jobs queued"
     log.info "tpnMassRun: left out: ${done.size()} runs finished before (${ledger}), ${held.size()} runs still running in LSF from before"
 
-    ready = SETUP(pj)
+    def input = file(params.input ?: "${pj}/data/input.csv").toAbsolutePath().normalize()
+    if( !input.exists() ) { error "Simulation settings not found: ${input}" }
+    ready = SETUP([pj, input])
     runs = Channel.fromPath(rerun)
         .splitText()
         .map { key(it.toString()) }
@@ -158,7 +168,7 @@ workflow {
         .unique()
         .map { it.tokenize(',').collect { v -> v as int } }
         .combine(ready)
-        .map { rep, sce, ok -> [rep, sce, pj.toString(), stage.toString(), ok] }
+        .map { rep, sce, ok -> [rep, sce, pj.toString(), stage.toString(), input.toString(), ok] }
     ok = SIM(runs)
 
     // Runs that ended without a completion line after every attempt: rerun.csv minus finished, held and done

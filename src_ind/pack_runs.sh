@@ -13,7 +13,7 @@
 #       by hand: bash pack_runs.sh ../data/stage/rerun ../data/sum/rerun ../data/arc/rerun 2000 ../nf-work 30 final
 # out: as above; stdout: one line per bundle and per clean-up
 # arg: 3 (4 optional)
-# date: 20261214
+# date: 20261214, 20261215
 
 set -uo pipefail
 stage=$1; sum=$2; arc=$3; bundle=${4:-2000}; work=${5:-}; min=${6:-30}; final=${7:-}
@@ -24,8 +24,8 @@ exec 9> "$sum/.pack.lock"
 flock -n 9 || { say "another pack_runs.sh is running on $sum; skipped"; exit 0; }
 
 ##### 1 Pack staged runs #####
-# COORD: a bundle is made only when <bundle> runs are waiting, so bundles stay few (699,840 runs / 2000 = ~350 bundles,
-#        700 files); "final" (end of batch) packs the rest too. Staged files waiting: at most ~<bundle> + runs ended
+# COORD: a bundle is made only when <bundle> runs are waiting, so bundles stay few (1,399,680 runs / 2000 = ~700 bundles,
+#        1400 files); "final" (end of batch) packs the rest too. Staged files waiting: at most ~<bundle> + runs ended
 #        since the last call.
 while :; do
   mapfile -t f < <(find "$stage" -maxdepth 1 -name '*.tar' -printf '%T@ %f\n' | sort -n | head -n "$bundle" | cut -d' ' -f2)

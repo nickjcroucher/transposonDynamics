@@ -6,6 +6,7 @@ genes for recombination mechanism haploid,SPD_2063;SPD_2064;SPD_2065;SPD_1739;SP
 genes for recombination mechanism diploid,YMR224C;YNL250W;YDR369C;YGL175C;YER095W;YML032C;YGL163C;YDR076W;YJL092W;YIR002C;YLR234W;YPL024W;YDR386W;YBR098W;YOR033C;YMR190C;YHR164C;YAR007C;YDR004W;YDL059C;YBR073W;YER041W;YBR228W;YLR135W;YPL022W;YML095C;YOL090W;YCR092C,https://doi.org/10.1534/genetics.114.166140 ; https://doi.org/10.1093/nar/gks270
 essential gene scheme,strict,"three options: strict (gene fitness == 0), relaxed (gene fitness < 25% of distribution), core (gene fitness < median)"
 host organism constant generation number,200,
+evolving hypotheses generation number,1000,used instead when jumpH1 + copyH1 + hAReomH1 all evolve
 host organism constant population size,1000,
 host genome variation,10,any positive number
 host genetic variation,10,"1-26: 1 = homogeneous initial population; max 52 variations per gene; can specify variation for each gene using separator "";"""

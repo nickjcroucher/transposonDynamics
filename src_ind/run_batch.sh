@@ -24,13 +24,15 @@
 #                  --every 600     seconds between packing rounds and quota checks
 #                  --bundle 2000   runs per bundle (larger: fewer files; each round packs only whole bundles)
 #                  --no-contour    steps 1-2 only;   --contour-only   step 3 only
+#     a batch with its own settings file and gene fitness table (the special batches) goes through christmasRun.sh,
+#     which calls this script once per batch; see its header
 #     e.g. bash run_batch.sh
 #          bash run_batch.sh -- --rerun ../data/rerun_failed.csv        (runs that did not finish, as a batch of their own)
 #          bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc       (bundle tars on NFS instead of lustre)
 # out: as tpnMassRun.nf, pack_runs.sh and ana_contour.sh (res/ana_contour--<date>.*); log: work/run_batch-<date>.log
 #      exit 0 done; 1 bad option, quota too tight or packing failed; 130 interrupted; other: Nextflow's exit code
 # arg: 0 (options above are optional)
-# date: 20261214
+# date: 20261214, 20261215
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1 # COORD: Nextflow reads src_ind/nextflow.config only when started from src_ind/
@@ -155,3 +157,4 @@ if (( doCon )); then
   say "ana_contour.sh finished (exit $rc); outputs in $pj/res, log in $pj/work/ana_contour-<job>.{o,e}"
   exit $rc
 fi
+exit 0 # COORD: --no-contour ends here (christmasRun.sh maps the batches itself); without this the exit status is the last test's

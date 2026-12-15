@@ -4,7 +4,7 @@
 # desc: simulation prelimiary summary
 # in: source("sim_summary.r")
 # out: NA
-# date: 20260807
+# date: 20260807, 20261215
 
 ##### extra env #####
 source("func_analysis.r")
@@ -122,5 +122,6 @@ suppressWarnings(matplot(x = seq_len(nrow(g.Fit))-1, y = g.Fit*100, col = cBp, x
 suppressWarnings(matplot(x = seq_len(nrow(g.Rec))-1, y = g.Rec, col = cBp, xlim = c(0, gEn.max), xlab = "Generation", ylab = "Count", main = paste0("Count of transposons hitting gene recombination \nmechanism and those which are not [log1p] (df = g.Rec)\nrep = ",argv[3],", scenario = ",argv[5])))
 
 ##### Export ##### (sCene, tPn.0, host.0: the scenario row and parameters this run used, so batch analyses can check their scenario tables)
+## rec.rate: realised jump / copy / gene recombination rates per generation (ana_contour.r's rate trace), rows as rec.tpnCount
 invisible(dev.off())
-save(gEnealogy, rec.hostTraject, rec.tpnCount, tpn.dom, tpn.gene, g.Fit, g.Rec, g.Fit.ref, sCene, tPn.0, host.0, file = paste0("../data/ana--", argv[3], "_", argv[5], ".rda"), compress = "xz")
+save(gEnealogy, rec.hostTraject, rec.tpnCount, rec.rate, tpn.dom, tpn.gene, g.Fit, g.Rec, g.Fit.ref, sCene, tPn.0, host.0, file = paste0("../data/ana--", argv[3], "_", argv[5], ".rda"), compress = "xz")

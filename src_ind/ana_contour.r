@@ -3,12 +3,22 @@
 # script: ana_contour.r
 # desc: maps of transposon outcomes across a batch of simulations (data/rerun.csv), over every parameter of the
 #       transposon and host templates (size, jumpRate, jumpH1, copyRate, copyH1, copyDir, recom, recomH1, cell,
-#       essentialGeneMaxFitness, homologousAutoRecom, hAReomH1, transposonEffect, genotoxic, and any other host-table column).
+#       essentialGeneMaxFitness, homologousAutoRecom, hAReomH1, transposonEffect, asymmetricRecom, genotoxic, and any
+#       other host-table column).
 #       Interactive page: choose the x, y and optional z axis parameters; all other parameters are held at the value
 #       chosen on their slider (numeric) or drop-down list (categorical).
 #       2D: colour = share of hosts with no transposons, contour lines = total transposon count.
 #       3D: marker colour = share of transposon-free hosts, marker size and grey isosurfaces = total transposon count.
+#       flip= (and a switch on the page) swaps the two: colour / marker colour = total transposon count,
+#       contour lines / marker size and isosurfaces = share of transposon-free hosts.
 #       All values are means over finished replicates.
+#       Both views also carry the realised-rate trace (pink, #ff00ffff): one point per generation up to the one on the
+#       slider, joined point-to-point (type "b"), at the mean jump, copy and gene recombination rate actually in force
+#       in the runs on view (rec.rate, simulate.r: after the jumpH1 / copyH1 / recomH1 modifiers), with its 95%
+#       confidence region (ellipse) or volume (ellipsoid) as a pink halo. Each mean is taken on the scale of its own
+#       axis, so on a log axis it is a geometric mean and its region is symmetric as drawn: dot and halo always read
+#       against the axis they sit on. Hovering gives the rate it stands for, whose interval is then uneven. Drawn only while every axis holds one of
+#       those three rates, and only for runs whose ana file carries rec.rate (runs made before it was recorded have none).
 # in: Rscript ana_contour.r [key=value ...]          (run from src_ind/; on farm22: bsub < ana_contour.sh)
 #     keys (defaults):
 #       data=../data            folder with ana--<rep>_<scenario>.rda files and rerun.csv
@@ -19,10 +29,17 @@
 #       sums=                   folder of run summaries (*.rds, searched recursively): the bundles of pack_runs.sh,
 #                               e.g. sums=../data/sum; when set, runs are read from these instead of data= ana files and logs=
 #       out=../res              output folder
+#       tag=                    added to the output names (ana_contour--<date>-<tag>.*), so batches mapped from the
+#                               same folder on the same day do not overwrite each other
 #       step=5                  generation step of the slider in the interactive plot
 #       logTotal=FALSE          contour lines on the raw (linear) total; TRUE for log10(total + 1)
+#       flip=FALSE              TRUE starts with the total on the colour scale and the transposon-free share on the
+#                               contour lines / marker size (the page's "flip" switch does the same)
+#       rates=TRUE              FALSE leaves the realised-rate trace out (its per-cell means and SDs are the bulkiest
+#                               part of the page; worth turning off for batches with very many parameter combinations)
 #       cores=$LSB_DJOB_NUMPROC parallel workers for reading files (1 if unset)
-# out: <out>/ana_contour--<date>.html       standalone interactive plot (plotly.js embedded; email/Slack-ready)
+# out: (<date> is followed by -<tag> when tag= is given)
+#      <out>/ana_contour--<date>.html       standalone interactive plot (plotly.js embedded; email/Slack-ready)
 #      <out>/ana_contour--<date>.pdf        static lattice version: jump x copy rate by recombination rate,
 #                                           last generation, one page per combination of the other varying parameters
 #      <out>/ana_contour--<date>_cells.csv  plotted values per parameter combination and generation
@@ -30,14 +47,17 @@
 # rules for runs that are still going or ended early:
 #   - a run counts only if it finished: its log has a "simulation completed" line and its ana file
 #     holds every generation up to that point; unfinished, missing, unreadable or inconsistent runs are skipped
+#   - runs longer than the length most of the batch shares are read up to that generation; shorter ones are skipped
 #   - "Host population eliminated: gen N"  -> generations N .. max are NA (left out of the replicate means)
 #   - "Transposons eliminated: gen N"      -> generations N .. max have 0 transposons in every host
 # arg: 0 (key=value options above are optional)
-# date: 20261207, 20261208, 20261211, 20261214 (sums=: run summaries, rules shared with ana_condense.r via ana_read.r)
+# date: 20261207, 20261208, 20261211, 20261214 (sums=: run summaries, rules shared with ana_condense.r via ana_read.r),
+#       20261215 (flip=, the realised-rate trace with its 95% confidence region, tag=, and runs longer than
+#       the batch's usual length read up to it instead of skipped)
 
 ##### Settings #####
-opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", sums = NA, out = "../res",
-           step = "5", logTotal = "FALSE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
+opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", sums = NA, out = "../res", tag = "",
+           step = "5", logTotal = "FALSE", flip = "FALSE", rates = "TRUE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
 for(a in commandArgs(TRUE)){
   kv = strsplit(a, "=", fixed = TRUE)[[1]]
   if(length(kv) < 2 || !(kv[1] %in% names(opt))){stop("Unknown argument '", a, "'. Use key=value with keys: ", paste(names(opt), collapse = ", "))}
@@ -45,7 +65,8 @@ for(a in commandArgs(TRUE)){
 };rm(a)
 if(is.na(opt$rerun)){opt$rerun = file.path(opt$data, "rerun.csv")}
 if(identical(opt$sums, "")){opt$sums = NA}
-opt$step = max(1, as.integer(opt$step)); opt$cores = max(1, as.integer(opt$cores)); opt$logTotal = as.logical(opt$logTotal)
+opt$step = max(1, as.integer(opt$step)); opt$cores = max(1, as.integer(opt$cores))
+for(b in c("logTotal", "flip", "rates")){opt[[b]] = as.logical(opt[[b]]); if(is.na(opt[[b]])){stop(b, "= needs TRUE or FALSE")}};rm(b)
 
 for(p in c("lattice", "plotly", "jsonlite", "parallel")){
   if(!requireNamespace(p, quietly = TRUE)){stop("R package '", p, "' is missing: install.packages(\"", p, "\")")}
@@ -53,7 +74,7 @@ for(p in c("lattice", "plotly", "jsonlite", "parallel")){
 suppressPackageStartupMessages({library(lattice); library(plotly)})
 source("ana_read.r") # rxEnd, endOf(), anaIn(): also used by ana_condense.r for the run summaries (run from src_ind/)
 dir.create(opt$out, showWarnings = FALSE, recursive = TRUE)
-oUt = file.path(opt$out, paste0("ana_contour--", format(Sys.Date(), "%Y%m%d")))
+oUt = file.path(opt$out, paste0("ana_contour--", format(Sys.Date(), "%Y%m%d"), ifelse(nzchar(opt$tag), paste0("-", opt$tag), "")))
 cat(date(), ": settings", paste(names(opt), unlist(opt), sep = "=", collapse = "; "), "\n")
 
 ##### 1 Runs and their parameters #####
@@ -169,7 +190,7 @@ rdAna = function(k){
                                                     ", scenario.csv says ", sCe$transposon[runs$sce[k]], " / ", sCe$host[runs$sce[k]])))
   }
   if(!is.na(a$reason)){return(list(reason = a$reason))}
-  nG = a$nG; done = a$done; tot = a$tot; fre = a$fre
+  nG = a$nG; done = a$done; tot = a$tot; fre = a$fre; rat = a$rate
   end = runs$logEnd[k]; eG = runs$logGen[k]
   if(done == nG){
     st = "completed"
@@ -178,12 +199,13 @@ rdAna = function(k){
     st = paste0(end, " eliminated at gen ", eG)
     g1 = (eG + 1):nG # rows of generations eG .. max
     if(end == "transposons"){tot[g1] = 0; fre[g1] = 1}else{tot[g1] = NA; fre[g1] = NA}
+    if(!is.null(rat)){rat[g1, ] = NA} # no run left to take a rate from, whichever way it ended
   }else if(!is.na(end) && end == "completed"){
     return(list(reason = paste0("log says completed but the ana file holds ", done, " of ", nG, " generations")))
   }else{
     return(list(reason = paste0("unfinished: ", done, " of ", nG, " generations")))
   }
-  list(reason = NA, status = st, nG = nG, nHost = a$nHost, tot = tot, fre = fre)
+  list(reason = NA, status = st, nG = nG, nHost = a$nHost, tot = tot, fre = fre, rate = rat)
 }
 aNa = parallel::mclapply(seq_len(nrow(runs)), rdAna, mc.cores = opt$cores, mc.preschedule = !is.null(sHd)) # file reads: one at a time per worker; summaries: in memory, in blocks
 bad = sapply(aNa, function(x){inherits(x, "try-error") || is.null(x$reason) && is.null(x$tot)})
@@ -192,21 +214,46 @@ i0 = unlist(lapply(aNa, `[[`, "tableMismatch")); if(length(i0) > 0){tblErr(paste
 runs$status = sapply(aNa, function(x){if(is.na(x$reason)) x$status else "skipped"})
 runs$reason = sapply(aNa, function(x){x$reason})
 
-## Generations: all used runs must share one run length
+## Generations: the map covers the run length most of the runs share. A longer run is read up to that generation
+## (simulate.r runs 1000 generations instead of 200 when jumpH1, copyH1 and hAReomH1 all evolve); a shorter one is skipped.
+## To see a longer run over its whole length, map those runs on their own: rerun=../data/rerun-evolving.csv (setScenario.r).
+## COORD: "full result" = no (input.csv) exports 11 evenly spread generations whatever the run length, which makes runs
+##        of different lengths look alike here: with that setting, map one run length at a time.
 nG = sapply(aNa, function(x){if(is.null(x$nG)) NA else x$nG})
 if(all(is.na(nG))){
   write.csv(runs, paste0(oUt, "_runs.csv"), row.names = FALSE)
   stop("No finished runs yet. Run status written to ", oUt, "_runs.csv")
 }
 G = as.integer(names(which.max(table(nG))))
+k = which(!is.na(nG) & nG > G)
+for(i in k){
+  aNa[[i]]$tot = aNa[[i]]$tot[seq_len(G)]; aNa[[i]]$fre = aNa[[i]]$fre[seq_len(G)]
+  if(!is.null(aNa[[i]]$rate)){aNa[[i]]$rate = aNa[[i]]$rate[seq_len(G), , drop = FALSE]}
+  runs$reason[i] = paste0("read to generation ", G - 1, " of ", nG[i] - 1)
+};rm(i)
+nG[k] = G
 k = which(!is.na(nG) & nG != G)
-runs$status[k] = "skipped"; runs$reason[k] = paste0("run length ", nG[k] - 1, " generations, not ", G - 1)
+runs$status[k] = "skipped"; runs$reason[k] = paste0("run length ", nG[k] - 1, " generations, fewer than ", G - 1)
 use = which(runs$status != "skipped")
 write.csv(runs, paste0(oUt, "_runs.csv"), row.names = FALSE)
 cat(date(), ": runs used", length(use), "of", nrow(runs), "\n"); runs$kind = ifelse(runs$status == "skipped", paste("skipped:", gsub("[0-9]+", "N", sub(":.*", "", runs$reason))), sub(" at gen.*", "", runs$status))
 print(as.data.frame(table(run = runs$kind), responseName = "n"), row.names = FALSE)
 tOt = do.call(rbind, lapply(aNa[use], `[[`, "tot")) # runs x generations
 fRe = do.call(rbind, lapply(aNa[use], `[[`, "fre"))
+nHost = as.integer(names(which.max(table(sapply(aNa[use], `[[`, "nHost"))))) # hosts per run: the weight behind a recombination-rate mean
+
+## Realised rates (rec.rate, simulate.r), kept only at the generations the slider shows: one runs x generations
+## matrix per column, so the rate trace costs ~1/5 of what the full per-generation record would
+gens = unique(c(seq(0, G - 1, by = opt$step), G - 1)) # generations on the slider
+hasR = if(opt$rates){which(!sapply(aNa[use], function(x){is.null(x$rate)}))}else{integer(0)}
+rAw = NULL
+if(length(hasR) > 0){
+  rAw = lapply(setNames(rCol, rCol), function(cc){do.call(rbind, lapply(aNa[use][hasR], function(x){x$rate[gens + 1, cc]}))})
+  cat(date(), ":", length(hasR), "of", length(use), "used runs carry realised rates (rec.rate)\n")
+  i = which(colSums(!is.na(rAw$nTpn)) == 0 & gens > 0) # generation 0 never has rates: they are set in the first cycle
+  if(length(i) > 0){cat(date(), ":", length(i), "of", length(gens), "slider generations hold no realised rates: the run summaries keep them every",
+                        rStep, "generations and step=", opt$step, "asks for more; the trace skips those generations\n")}; rm(i)
+}else if(opt$rates){cat(date(), ": no used run carries realised rates (rec.rate): the rate trace is left out\n")}
 rm(aNa, nG, k)
 
 ##### 4 Replicate means per parameter combination and generation #####
@@ -228,46 +275,131 @@ mFre = rowsum(ifelse(is.na(fRe), 0, fRe), key) / nOk
 mTot[nOk == 0] = NA; mFre[nOk == 0] = NA
 nRun = nRun[row.names(nOk)]
 cells = u[match(row.names(nOk), key), c(pAr, "group")]; row.names(cells) = NULL
-rm(u, key, tOt, fRe)
 
-gens = unique(c(seq(0, G - 1, by = opt$step), G - 1)) # generations on the slider
+## Axis scale of a parameter's grid: a log axis when its positive values span orders of magnitude, with 0 one step
+## below the smallest positive value. axPos() below places the grid this way, and the rate trace follows it.
+axLo = function(v){p = v[v > 0]; if(length(p)) floor(log10(min(p))) - 1 else 0}
+axLg = function(v){p = v[v > 0]; is.numeric(v) && all(v >= 0) && length(p) > 1 && max(p) / min(p) >= 100}
+
+## Realised-rate mean per parameter combination and generation, taken on the scale of that parameter's own axis: on a
+## log axis (every rate grid spanning orders of magnitude) the logs are averaged, so the trace carries a geometric
+## mean and its confidence region is symmetric where it is drawn, matching the axis instead of fighting it.
+## Individuals whose rate is 0 go to the axis's zero mark, exactly where the grid's own 0 sits.
+## The replicates of a cell are pooled over the individuals behind them (transposons for jump / copy, hosts for
+## recombination), so a cell's SD is the spread across all of those and not of the replicate means; the page pools
+## the cells on view the same way.
+rAte = NULL
+if(!is.null(rAw)){
+  kR = key[hasR]
+  pool = function(m, s, n){ # runs x generations, on the axis scale -> cells x generations, in the row order of `cells`
+    n[is.na(n) | is.na(m)] = 0; m[is.na(m)] = 0; s[is.na(s)] = 0
+    N = rowsum(n, kR); M = rowsum(n * m, kR) / N
+    d = m - M[match(kR, row.names(M)), , drop = FALSE]
+    V = (rowsum(pmax(n - 1, 0) * s^2, kR) + rowsum(n * d^2, kR)) / pmax(N - 1, 1) # within-run spread + between-run spread
+    i = match(row.names(nOk), row.names(N)) # NA for cells no rate-carrying run reached
+    M = M[i, , drop = FALSE]; N = N[i, , drop = FALSE]; V = V[i, , drop = FALSE]
+    M[is.na(N) | N == 0] = NA; V[is.na(N) | N == 0] = NA; N[is.na(N)] = 0
+    list(m = M, sd = sqrt(pmax(V, 0)), n = N)
+  }
+  pFx = c(jumpRate = "jump", copyRate = "copy", recom = "recom") # rate parameter -> its rec.rate columns
+  pFx = pFx[intersect(names(pFx), pAr)]
+  axRate = function(nm){
+    x = pFx[[nm]]; v = sort(unique(runs[[nm]])); lg = axLg(v); lo = axLo(v)
+    n = if(x == "recom"){(!is.na(rAw[[paste0(x, "Mean")]])) * nHost}else{rAw$nTpn} # individuals behind each run's mean
+    r = if(!lg){pool(rAw[[paste0(x, "Mean")]], rAw[[paste0(x, "SD")]], n)}else{
+      nP = rAw[[paste0(x, "Pos")]]; lM = rAw[[paste0(x, "LogMean")]]; lS = rAw[[paste0(x, "LogSD")]]
+      lM[is.na(lM)] = 0; lS[is.na(lS)] = 0; nP[is.na(nP)] = 0
+      nZ = pmax(n - nP, 0)                                   # individuals at rate 0, placed on the axis's zero mark
+      M = (nP * lM + nZ * lo) / n
+      V = (pmax(nP - 1, 0) * lS^2 + nP * (lM - M)^2 + nZ * (lo - M)^2) / pmax(n - 1, 1)
+      pool(M, sqrt(pmax(V, 0)), n)
+    }
+    c(r, list(log = lg, lo = lo))
+  }
+  rAte = lapply(setNames(names(pFx), names(pFx)), axRate)
+  rm(kR, pool, pFx, axRate)
+}
+rm(u, key, tOt, fRe, rAw)
+
 long = do.call(rbind, lapply(gens, function(g){
   data.frame(cells, generation = g, totalTransposons = mTot[, g + 1], transposonFreeHosts = mFre[, g + 1],
              finishedRuns = nRun, hostEliminatedRuns = nRun - nOk[, g + 1])
 }))
 write.csv(long[, names(long) != "group"], paste0(oUt, "_cells.csv"), row.names = FALSE)
 
-## Axis positions: log10 of the value, with 0 one step below the smallest positive value
-axPos = function(v){
-  p = sort(unique(v[v > 0])); lo = if(length(p)) floor(log10(min(p))) - 1 else 0
-  ifelse(v > 0, log10(v), lo)
-}
+## Axis positions: log10 of the value, with 0 one step below the smallest positive value (axLo(), above)
+axPos = function(v){lo = axLo(v); ifelse(v > 0, log10(v), lo)}
 axLab = function(v){ifelse(v == 0, "0", formatC(v, format = "e", digits = 0))}
 xV = sort(unique(runs$jumpRate)); yV = sort(unique(runs$copyRate)); rV = sort(unique(runs$recom))
 grp = sort(unique(runs$group))
 zT = function(v){if(opt$logTotal) log10(v + 1) else v}
 zLab = if(opt$logTotal) "log10(total transposons + 1)" else "total transposons"
-cLev = pretty(range(zT(long$totalTransposons), na.rm = TRUE), n = 10)
+tRng = range(zT(long$totalTransposons), na.rm = TRUE)
+cLev = pretty(tRng, n = 10)      # contour levels on the total (flip = FALSE)
+fLev = seq(0, 1, .1)             # contour levels on the transposon-free share (flip = TRUE)
+fLab = "share of transposon-free hosts"
+
+## Realised-rate trace: the cells on view pooled into one mean and its 95% confidence half-width, per generation
+poolView = function(nm, cs, t){
+  r = rAte[[nm]]
+  if(is.null(r) || length(cs) == 0){return(NULL)}
+  m = r$m[cs, t]; s = r$sd[cs, t]; n = r$n[cs, t]
+  k = which(!is.na(m) & n > 0)
+  if(length(k) == 0){return(NULL)}
+  m = m[k]; s = s[k]; n = n[k]
+  N = sum(n); M = sum(n * m) / N
+  V = (sum(pmax(n - 1, 0) * s^2) + sum(n * (m - M)^2)) / max(N - 1, 1)
+  c(mean = M, ci = 1.96 * sqrt(V / N))
+}
+## An axis position (what poolView() returns) onto a lattice axis of grid indices, interpolated between its ticks
+toIdx = function(pos, vals){approx(axPos(vals), seq_along(vals), pos, rule = 2)$y}
+pInk = "#ff00ffff"; pHalo = "#ff00ff4d" # the trace, and its 95% region at alpha 0.3
 
 ##### 5 Static version (lattice): jump x copy rate by recombination rate, last generation, one page per parameter group #####
 cat(date(), ": lattice pdf\n")
 d = long[long$generation == G - 1,]
 d$xi = match(d$jumpRate, xV); d$yi = match(d$copyRate, yV); d$zt = zT(d$totalTransposons)
 d$panel = factor(paste("recombination rate", axLab(d$recom)), levels = paste("recombination rate", axLab(rV)))
+## flip= swaps the two maps: the colour scale carries one of them, the contour lines the other
+hVar = if(opt$flip) "zt" else "transposonFreeHosts"
+cVar = if(opt$flip) "transposonFreeHosts" else "zt"
+hAt = if(opt$flip) pretty(tRng, n = 24) else seq(0, 1, .05)
+cAt = if(opt$flip) fLev else cLev
+mLab = if(opt$flip) paste0("colour = ", zLab, "; lines = ", fLab) else paste0("colour = ", fLab, "; lines = ", zLab)
+## Pink trace: the realised jump and copy rates of generations 0 .. G-1, one trace per panel (packet = recombination rate)
+latTrace = function(cs){
+  if(length(cs) == 0 || length(xV) < 2 || length(yV) < 2){return(NULL)}
+  th = seq(0, 2 * pi, length.out = 49)
+  o = lapply(seq_along(gens), function(t){
+    a = poolView("jumpRate", cs, t); b = poolView("copyRate", cs, t)
+    if(is.null(a) || is.null(b)){return(NULL)}
+    list(x = toIdx(a[1], xV), y = toIdx(b[1], yV),
+         hx = toIdx(a[1] + a[2] * cos(th), xV), hy = toIdx(b[1] + b[2] * sin(th), yV))
+  })
+  o = o[!sapply(o, is.null)]
+  if(length(o) == 0){NULL}else{o}
+}
 pdf(paste0(oUt, ".pdf"), width = 11, height = 8.5)
 for(g in intersect(grp, d$group[!is.na(d$transposonFreeHosts)])){ # groups without a finished run have nothing to draw
   dg = d[d$group == g,]
-  print(levelplot(transposonFreeHosts ~ xi * yi | panel, data = dg, at = seq(0, 1, .05), col.regions = hcl.colors(25, "viridis", alpha = .5),
+  trc = if(is.null(rAte)){NULL}else{lapply(rV, function(r){latTrace(which(cells$group == g & cells$recom == r))})}
+  print(levelplot(as.formula(paste(hVar, "~ xi * yi | panel")), data = dg, at = hAt, col.regions = hcl.colors(length(hAt) - 1, "viridis", alpha = .5),
     xlab = "Transposon jump rate", ylab = "Transposon copy rate", as.table = TRUE,
-    main = list(paste0(g, "\ngeneration ", G - 1, ": colour = share of transposon-free hosts; lines = ", zLab), cex = .9),
+    main = list(paste0(g, "\ngeneration ", G - 1, ": ", mLab,
+                       if(!is.null(rAte)) "\npink: realised jump and copy rate, averaged on each axis's own scale, generation 0 to last, with its 95% confidence region" else ""), cex = .9),
     scales = list(x = list(at = seq_along(xV), labels = axLab(xV), rot = 45), y = list(at = seq_along(yV), labels = axLab(yV))),
     panel = function(x, y, z, subscripts, ...){
       panel.levelplot(x, y, z, subscripts = subscripts, ...)
-      zt = dg$zt
-      ok = subscripts[!is.na(zt[subscripts])]
-      if(length(unique(zt[ok])) > 1){panel.contourplot(x, y, zt, subscripts = ok, at = cLev, contour = TRUE, region = FALSE, labels = TRUE, col = "black")}
+      cv = dg[[cVar]]
+      ok = subscripts[!is.na(cv[subscripts])]
+      if(length(unique(cv[ok])) > 1){panel.contourplot(x, y, cv, subscripts = ok, at = cAt, contour = TRUE, region = FALSE, labels = TRUE, col = "black")}
+      tr = if(is.null(trc) || length(subscripts) == 0){NULL}else{trc[[match(dg$recom[subscripts[1]], rV)]]} # the panel's own recombination rate: lattice drops empty panels, so packet numbers need not line up
+      if(!is.null(tr)){
+        for(q in tr){panel.polygon(q$hx, q$hy, col = pHalo, border = NA)}
+        panel.xyplot(sapply(tr, `[[`, "x"), sapply(tr, `[[`, "y"), type = "b", col = pInk, pch = 16, cex = .5, lwd = 1)
+      }
     }))
-};rm(g, dg)
+};rm(list = intersect(ls(), c("g", "dg", "trc"))) # nothing to remove when no group had a finished run
 invisible(dev.off()); rm(d)
 
 ##### 6 Interactive version (plotly), saved as one standalone HTML file #####
@@ -277,11 +409,11 @@ cat(date(), ": interactive html\n")
 pInfo = lapply(pAr, function(p){
   v = sort(unique(runs[[p]]))
   num = is.numeric(v)
-  pp = v[v > 0]
-  lg = num && all(v >= 0) && length(pp) > 1 && max(pp) / min(pp) >= 100 # spans orders of magnitude: log axis
+  lg = axLg(v) # spans orders of magnitude: log axis
   list(name = p, label = unname(pLab[p]), type = if(num) "num" else "cat", log = lg,
        values = I(if(lg) axLab(v) else as.character(v)),
-       pos = I(if(lg) axPos(v) else if(num) v else seq_along(v) - 1), raw = v)
+       pos = I(if(lg) axPos(v) else if(num) v else seq_along(v) - 1), raw = v,
+       lo = if(lg) axLo(v) else 0) # where a rate of 0 sits on a log axis (as axPos())
 })
 names(pInfo) = pAr
 cI = lapply(pInfo, function(p){I(match(cells[[p$name]], p$raw) - 1)}) # each cell's value index per parameter
@@ -295,8 +427,16 @@ dAt = list(params = pInfo, ci = cI, n = I(unname(nRun)), gens = I(gens),
            tot = lapply(gens, function(g){I(unname(signif(mTot[, g + 1], 5)))}),
            nh = lapply(gens, function(g){I(unname(nRun - nOk[, g + 1]))}),
            def = list(x = "jumpRate", y = "copyRate", z = "none", fixed = dEf),
-           logTotal = opt$logTotal, zLab = zLab, cLev = list(start = min(cLev), end = max(cLev), size = diff(cLev)[1]),
-           tMax = max(zT(long$totalTransposons), na.rm = TRUE))
+           logTotal = opt$logTotal, zLab = zLab, fLab = fLab, cLev = list(start = min(cLev), end = max(cLev), size = diff(cLev)[1]),
+           fLev = list(start = 0, end = 1, size = .1), flip = opt$flip,
+           tMax = max(zT(long$totalTransposons), na.rm = TRUE),
+           ## realised rates per cell and generation, already on each axis's own scale: the page pools the cells on
+           ## view into the pink trace and plots the result where it stands, with no further transform
+           rate = if(is.null(rAte)){NULL}else{lapply(rAte, function(r){
+             list(log = r$log, lo = r$lo,
+                  m = lapply(seq_along(gens), function(t){I(unname(signif(r$m[, t], 6)))}),
+                  sd = lapply(seq_along(gens), function(t){I(unname(signif(r$sd[, t], 6)))}),
+                  n = lapply(seq_along(gens), function(t){I(unname(r$n[, t]))}))})})
 
 ## Trace and layout templates from plotly; the page fills in the data for the chosen axes
 cAx = list(colorscale = "Viridis", cmin = 0, cmax = 1, colorbar = list(title = list(text = "Transposon-free<br>hosts"), tickformat = ".0%"))
@@ -318,7 +458,22 @@ t3 = plotly_build(plot_ly() %>%
             caps = list(x = list(show = FALSE), y = list(show = FALSE), z = list(show = FALSE))) %>%
   layout(coloraxis = cAx, scene = list(aspectmode = "cube", camera = list(eye = list(x = 1.6, y = -1.6, z = 0.9))), margin = list(t = 70, r = 20, l = 0, b = 0), showlegend = FALSE,
          title = list(text = "", font = list(size = 13), x = 0, xanchor = "left")))$x
+## Colour-axis settings for either map, so the page's "flip" switch can move the colour bar from one to the other
+jInk = "rgba(255,0,255,1)"; jHalo = "rgba(255,0,255,0.3)" # #ff00ffff and the same pink at alpha 0.3, as plotly reads them
 tPl = list(heat = t2$data[[1]], cont = t2$data[[2]], lay2 = t2$layout, mark = t3$data[[1]], iso = t3$data[[2]], lay3 = t3$layout,
+           caxF = list(cmin = 0, cmax = 1, colorbar = list(title = list(text = "Transposon-free<br>hosts"), tickformat = ".0%")),
+           caxT = list(cmin = tRng[1], cmax = tRng[2], colorbar = list(title = list(text = sub(" ", "<br>", zLab)), tickformat = "")),
+           c2D = c2D, cVir = "Viridis",
+           ## the realised-rate trace: points joined point-to-point, each inside its 95% confidence region
+           rPt2 = list(type = "scatter", mode = "lines+markers", line = list(color = jInk, width = 1.5),
+                       marker = list(color = jInk, size = 7, line = list(width = .5, color = "#7a007a")),
+                       hovertemplate = "%{text}<extra></extra>", showlegend = FALSE),
+           rHalo2 = list(type = "scatter", mode = "lines", fill = "toself", fillcolor = jHalo,
+                         line = list(color = "rgba(0,0,0,0)", width = 0), hoverinfo = "skip", showlegend = FALSE),
+           rPt3 = list(type = "scatter3d", mode = "lines+markers", line = list(color = jInk, width = 4),
+                       marker = list(color = jInk, size = 4, line = list(width = .5, color = "#7a007a")),
+                       hovertemplate = "%{text}<extra></extra>", showlegend = FALSE),
+           rHalo3 = list(type = "mesh3d", color = jInk, opacity = .3, flatshading = TRUE, hoverinfo = "skip", showlegend = FALSE),
            config = list(displaylogo = FALSE, responsive = TRUE, toImageButtonOptions = list(format = "png", filename = basename(oUt), scale = 2)))
 rm(t2, t3)
 toJ = function(x){jsonlite::toJSON(x, auto_unbox = TRUE, null = "null", na = "null", digits = NA, force = TRUE)}
@@ -346,14 +501,21 @@ paste0('<script src="data:application/javascript;base64,', jsonlite::base64_enc(
  #plot{width:100%;min-height:560px}
 </style></head><body>',
 '<h1>Transposon outcomes across simulation parameters</h1>',
-paste0('<p>2D (z = none): colour = share of hosts with no transposons; lines = ', zLab, '. ',
-       '3D: marker colour = share of hosts with no transposons; marker size and grey surfaces = ', zLab, '. ',
-       'All values are means over finished replicates; hover for details.</p>'),
+paste0('<p>2D (z = none): colour = ', fLab, '; lines = ', zLab, '. ',
+       '3D: marker colour = ', fLab, '; marker size and grey surfaces = ', zLab, '. ',
+       '"flip" swaps the two. All values are means over finished replicates; hover for details.</p>'),
+paste0('<p>Pink (#ff00ffff): the mean jump, copy and gene recombination rate actually in force in the runs on view, ',
+       'one point per generation up to the one on the slider and joined point to point, each inside its 95% confidence ',
+       'region at alpha 0.3. Every mean is taken on the scale of the axis it is drawn against, so on a log axis it is a ',
+       'geometric mean and its region is symmetric as you see it; hover for the rate itself. It is drawn only while ',
+       'every axis holds one of those three rates.</p>'),
 paste0('<p>', sUm, ' Made ', format(Sys.time(), "%Y-%m-%d %H:%M"), '.</p>'),
 '<div class="ctl">
  <label>x <select id="ax-x"></select></label>
  <label>y <select id="ax-y"></select></label>
  <label>z <select id="ax-z"></select></label>
+ <label><input type="checkbox" id="flip"> flip</label>
+ <label id="rateWrap"><input type="checkbox" id="rate" checked> rate trace<span id="rateNote" style="color:#57606a"></span></label>
  <label id="isoWrap"><input type="checkbox" id="iso" checked> surfaces<span id="isoNote" style="color:#57606a"></span></label>
  <label>Generation <input type="range" id="gen" min="0" step="1"> <b id="genLab"></b></label>
 </div>',
@@ -367,16 +529,19 @@ P.forEach(p => { p.values = [].concat(p.values); p.pos = [].concat(p.pos); byNam
 for (const k in DAT.ci) DAT.ci[k] = [].concat(DAT.ci[k]);
 DAT.n = [].concat(DAT.n); DAT.gens = [].concat(DAT.gens);
 ["free", "tot", "nh"].forEach(k => { DAT[k] = DAT[k].map(a => [].concat(a)); });
+if (DAT.rate) for (const k in DAT.rate) ["m", "sd", "n"].forEach(w => { DAT.rate[k][w] = DAT.rate[k][w].map(a => [].concat(a)); });
 const C = DAT.n.length, AX = ["x", "y", "z"];
-const st = {x: DAT.def.x, y: DAT.def.y, z: DAT.def.z, fixed: Object.assign({}, DAT.def.fixed), t: DAT.gens.length - 1, iso: true};
+const st = {x: DAT.def.x, y: DAT.def.y, z: DAT.def.z, fixed: Object.assign({}, DAT.def.fixed), t: DAT.gens.length - 1,
+            iso: true, flip: !!DAT.flip, rate: true};
 const fmt = new Intl.NumberFormat("en", {maximumFractionDigits: 0});
+const fmtE = v => (v === 0 ? "0" : v.toExponential(2));
 const lt = v => v === null ? null : (DAT.logTotal ? Math.log10(v + 1) : v);
 // Contour values: one label per connected piece of each contour line. Crossings are found on the edges between
 // neighbouring cells with values (as plotly draws the lines, between cell centres); crossings sharing a grid square
 // belong to the same piece; each piece is labelled at the crossing nearest its centroid.
-function contourLabels(xs, ys, Z) {
+function contourLabels(xs, ys, Z, LV) {
   const nx = xs.length, ny = ys.length, ok = v => v !== null && v !== undefined && !isNaN(v), ann = [];
-  const lv = []; for (let v = DAT.cLev.start; v <= DAT.cLev.end + 1e-9; v += DAT.cLev.size) lv.push(+v.toFixed(10));
+  const lv = []; for (let v = LV.start; v <= LV.end + 1e-9; v += LV.size) lv.push(+v.toFixed(10));
   lv.forEach(L => {
     const pts = {}, par = {}, find = k => par[k] === k ? k : (par[k] = find(par[k]));
     const cut = (a, b) => ok(a) && ok(b) && ((a < L) !== (b < L)), f = (a, b) => (L - a) / (b - a);
@@ -465,6 +630,10 @@ const gR = document.getElementById("gen"), gL = document.getElementById("genLab"
 gR.max = DAT.gens.length - 1; gR.value = st.t;
 gR.addEventListener("input", () => { st.t = +gR.value; draw(); });
 document.getElementById("iso").addEventListener("change", e => { st.iso = e.target.checked; draw(); });
+const flipBox = document.getElementById("flip"); flipBox.checked = st.flip;
+flipBox.addEventListener("change", e => { st.flip = e.target.checked; draw(); });
+document.getElementById("rate").addEventListener("change", e => { st.rate = e.target.checked; draw(); });
+if (!DAT.rate) { document.getElementById("rate").disabled = true; }
 
 // cells: parameter combinations in the batch that match every fixed value
 function matching() {
@@ -482,9 +651,84 @@ function cellText(c) {
 function title() {
   const fx = P.filter(p => !onAxes().includes(p.name) && p.values.length > 1).map(p => p.label + " = " + p.values[st.fixed[p.name]]);
   const rows = []; for (let i = 0; i < fx.length; i += 3) rows.push(fx.slice(i, i + 3).join(" \\u00b7 "));
-  return "<b>Generation " + DAT.gens[st.t] + "</b>" + (rows.length ? "<br>" + rows.join("<br>") : "");
+  const other = st.z === "none" ? "lines" : "size &amp; surfaces";
+  const map = st.flip ? "colour = " + DAT.zLab + "; " + other + " = " + DAT.fLab
+                      : "colour = " + DAT.fLab + "; " + other + " = " + DAT.zLab;
+  return "<b>Generation " + DAT.gens[st.t] + "</b> \\u00b7 " + map + (rows.length ? "<br>" + rows.join("<br>") : "");
 }
 function axisDef(p) { return {title: {text: p.label}, tickvals: p.pos, ticktext: p.values, zeroline: false}; }
+
+// Realised-rate trace. The cells on view are pooled over the individuals behind them (transposons for the jump and
+// copy rate, hosts for the gene recombination rate): mean = sum(n * m) / sum(n), and the spread adds each cell\'s own
+// spread to the spread between cells (law of total variance), so the 95% half-width is 1.96 * sqrt(V / N).
+function ratePool(nm, t, cs) {
+  const R = DAT.rate && DAT.rate[nm]; if (!R) return null;
+  const m = R.m[t], s = R.sd[t], n = R.n[t], rows = []; let N = 0, SM = 0;
+  cs.forEach(c => {
+    const mi = m[c], ni = n[c];
+    if (mi === null || mi === undefined || isNaN(mi) || !(ni > 0)) return;
+    const si = (s[c] === null || s[c] === undefined || isNaN(s[c])) ? 0 : s[c];
+    rows.push([mi, si, ni]); N += ni; SM += ni * mi;
+  });
+  if (!rows.length || !(N > 0)) return null;
+  const M = SM / N;
+  let V = 0; rows.forEach(r => { V += Math.max(r[2] - 1, 0) * r[1] * r[1] + r[2] * (r[0] - M) * (r[0] - M); });
+  return {m: M, ci: 1.96 * Math.sqrt(V / Math.max(N - 1, 1) / N)};
+}
+// The pooled values are already on the axis\'s scale, so they are plotted where they stand and the confidence region
+// is a plain ellipse / ellipsoid around them. Only the readout converts back: on a log axis the mean is a geometric
+// mean, so 10^m is the rate it stands for and 10^(m -/+ ci) its interval, which is not symmetric in rate units.
+const rBack = (R, v) => R.log ? Math.pow(10, v) : v;
+const rTxt = (R, q) => R.log
+  ? fmtE(Math.pow(10, q.m)) + " (95% CI " + fmtE(Math.pow(10, q.m - q.ci)) + " to " + fmtE(Math.pow(10, q.m + q.ci)) + ")"
+  : fmtE(q.m) + " \\u00b1 " + fmtE(q.ci) + " (95% CI)";
+let rateNote = "";
+function rateTraces(is3d, X, Y, Z) {
+  rateNote = "";
+  if (!DAT.rate) { rateNote = " (these runs do not record the rates)"; return []; }
+  if (!st.rate) return [];
+  const ax = is3d ? [X, Y, Z] : [X, Y];
+  if (!ax.every(p => p && DAT.rate[p.name])) { rateNote = " (only for jump, copy and gene recombination rate axes)"; return []; }
+  const cs = matching(), pt = [];
+  for (let t = 0; t <= st.t; t++) {
+    const v = ax.map(p => ratePool(p.name, t, cs));
+    if (!v.some(q => q === null)) pt.push({g: DAT.gens[t], v: v});
+  }
+  if (!pt.length) { rateNote = " (no rate recorded for what is on view)"; return []; }
+  const co = k => pt.map(p => p.v[k].m);
+  const T = Object.assign(clone(is3d ? TPL.rPt3 : TPL.rPt2), {x: co(0), y: co(1),
+    text: pt.map(p => "<b>Generation " + p.g + "</b><br>" + ax.map((q, k) =>
+      "mean " + q.label.toLowerCase() + ": " + rTxt(DAT.rate[q.name], p.v[k])).join("<br>"))});
+  if (is3d) T.z = co(2);
+  let H;
+  if (is3d) { // one mesh of ellipsoids, each spanning its point\'s confidence half-width on all three axes
+    const NU = 16, NV = 10, vx = [], vy = [], vz = [], ii = [], jj = [], kk = [];
+    pt.forEach(p => {
+      const b0 = vx.length;
+      for (let a = 0; a <= NV; a++) for (let b = 0; b < NU; b++) {
+        const ph = Math.PI * a / NV, th = 2 * Math.PI * b / NU;
+        vx.push(p.v[0].m + p.v[0].ci * Math.sin(ph) * Math.cos(th));
+        vy.push(p.v[1].m + p.v[1].ci * Math.sin(ph) * Math.sin(th));
+        vz.push(p.v[2].m + p.v[2].ci * Math.cos(ph));
+      }
+      for (let a = 0; a < NV; a++) for (let b = 0; b < NU; b++) {
+        const q = b0 + a * NU + b, q2 = b0 + a * NU + (b + 1) % NU;
+        ii.push(q, q); jj.push(q2, q2 + NU); kk.push(q2 + NU, q + NU);
+      }
+    });
+    H = Object.assign(clone(TPL.rHalo3), {x: vx, y: vy, z: vz, i: ii, j: jj, k: kk});
+  } else { // one filled trace holding every point\'s confidence ellipse, the pieces kept apart by nulls
+    const hx = [], hy = [];
+    pt.forEach(p => {
+      for (let i = 0; i <= 48; i++) { const a = 2 * Math.PI * i / 48;
+        hx.push(p.v[0].m + p.v[0].ci * Math.cos(a));
+        hy.push(p.v[1].m + p.v[1].ci * Math.sin(a)); }
+      hx.push(null); hy.push(null);
+    });
+    H = Object.assign(clone(TPL.rHalo2), {x: hx, y: hy});
+  }
+  return [H, T]; // halo first, so the points sit on top of it
+}
 
 function fillGaps(v, nx, ny, nz) { // fill NaN grid points (index (i*ny + j)*nz + k) with the mean of their filled neighbours
   let miss = v.filter(w => isNaN(w)).length; const n0 = miss;
@@ -512,22 +756,26 @@ function draw() {
     const nx = X.pos.length, ny = Y.pos.length, blank = () => Y.pos.map(() => X.pos.map(() => null));
     const F = blank(), T = blank(), H = Y.pos.map((_, i) => X.pos.map((_, j) => axisText([j, i]) + "<br>no finished runs yet"));
     cs.forEach(c => { const i = DAT.ci[Y.name][c], j = DAT.ci[X.name][c]; F[i][j] = DAT.free[st.t][c]; T[i][j] = lt(DAT.tot[st.t][c]); H[i][j] = cellText(c); });
-    data = [Object.assign(clone(TPL.heat), {x: X.pos, y: Y.pos, z: F, text: H})];
-    if (nx > 1 && ny > 1) data.push(Object.assign(clone(TPL.cont), {x: X.pos, y: Y.pos, z: T, autocontour: false, // levels set here: plotly_build drops start/end/size from the template
-      contours: Object.assign(clone(TPL.cont.contours), {start: DAT.cLev.start, end: DAT.cLev.end, size: DAT.cLev.size})}));
+    const HT = st.flip ? T : F, CT = st.flip ? F : T, LV = st.flip ? DAT.fLev : DAT.cLev; // flip: the total takes the colour scale, the free share the lines
+    data = [Object.assign(clone(TPL.heat), {x: X.pos, y: Y.pos, z: HT, text: H})];
+    if (nx > 1 && ny > 1) data.push(Object.assign(clone(TPL.cont), {x: X.pos, y: Y.pos, z: CT, autocontour: false, // levels set here: plotly_build drops start/end/size from the template
+      contours: Object.assign(clone(TPL.cont.contours), {start: LV.start, end: LV.end, size: LV.size})}));
+    data = data.concat(rateTraces(false, X, Y, null));
     lay = clone(TPL.lay2); lay.xaxis = Object.assign(lay.xaxis || {}, axisDef(X)); lay.yaxis = Object.assign(lay.yaxis || {}, axisDef(Y));
-    if (nx > 1 && ny > 1) lay.annotations = (lay.annotations || []).concat(contourLabels(X.pos, Y.pos, T));
+    if (nx > 1 && ny > 1) lay.annotations = (lay.annotations || []).concat(contourLabels(X.pos, Y.pos, CT, LV));
     lay.height = 620;
   } else {
     const Z = byName[st.z], pts = cs.filter(c => DAT.free[st.t][c] !== null);
     const m = clone(TPL.mark);
     Object.assign(m, {x: pts.map(c => X.pos[DAT.ci[X.name][c]]), y: pts.map(c => Y.pos[DAT.ci[Y.name][c]]), z: pts.map(c => Z.pos[DAT.ci[Z.name][c]]),
                       text: pts.map(cellText)});
-    m.marker.color = pts.map(c => DAT.free[st.t][c]);
-    m.marker.size = pts.map(c => 4 + 14 * Math.max(0, lt(DAT.tot[st.t][c])) / Math.max(DAT.tMax, 1e-9));
+    // flip: the total takes the marker colour, the free share the marker size and the isosurfaces
+    const sz = c => st.flip ? Math.max(0, DAT.free[st.t][c] || 0) : Math.max(0, lt(DAT.tot[st.t][c])) / Math.max(DAT.tMax, 1e-9);
+    m.marker.color = pts.map(c => st.flip ? lt(DAT.tot[st.t][c]) : DAT.free[st.t][c]);
+    m.marker.size = pts.map(c => 4 + 14 * sz(c));
     data = [m];
-    if (st.iso && X.pos.length > 1 && Y.pos.length > 1 && Z.pos.length > 1) { // grey isosurfaces of the total, over the full x-y-z grid
-      const v = {}; cs.forEach(c => { v[DAT.ci[X.name][c] + "," + DAT.ci[Y.name][c] + "," + DAT.ci[Z.name][c]] = lt(DAT.tot[st.t][c]); });
+    if (st.iso && X.pos.length > 1 && Y.pos.length > 1 && Z.pos.length > 1) { // grey isosurfaces, over the full x-y-z grid
+      const v = {}; cs.forEach(c => { v[DAT.ci[X.name][c] + "," + DAT.ci[Y.name][c] + "," + DAT.ci[Z.name][c]] = st.flip ? DAT.free[st.t][c] : lt(DAT.tot[st.t][c]); });
       const iso = clone(TPL.iso), gx = [], gy = [], gz = [], gv = [];
       X.pos.forEach((x, i) => Y.pos.forEach((y, j) => Z.pos.forEach((z, k) => {
         const w = v[i + "," + j + "," + k]; gx.push(x); gy.push(y); gz.push(z); gv.push(w === undefined || w === null ? NaN : w); })));
@@ -539,11 +787,14 @@ function draw() {
         isoNote = nf ? " (" + nf + " missing combination" + (nf > 1 ? "s" : "") + " filled from neighbours for the surfaces only)" : "";
       }
     }
+    data = data.concat(rateTraces(true, X, Y, Z));
     lay = clone(TPL.lay3);
     lay.scene = Object.assign(lay.scene || {}, {xaxis: axisDef(X), yaxis: axisDef(Y), zaxis: axisDef(Z)});
     lay.height = 720;
   }
+  lay.coloraxis = Object.assign({colorscale: st.z === "none" ? TPL.c2D : TPL.cVir}, st.flip ? TPL.caxT : TPL.caxF);
   document.getElementById("isoNote").textContent = isoNote;
+  document.getElementById("rateNote").textContent = rateNote;
   lay.title = Object.assign(lay.title || {}, {text: title()});
   lay.margin = Object.assign(lay.margin || {}, {t: 40 + 18 * (title().split("<br>").length)});
   Plotly.react(el, data, lay, TPL.config);

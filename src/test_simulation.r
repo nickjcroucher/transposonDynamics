@@ -7,7 +7,7 @@
 # out: test report on screen; Rscript exits with status 1 if any test fails or errors
 # arg: none; optional environment switch:
 #      TPN_SKIP_INTEGRATION=true   skip the simulate.r runs (nothing is tested then)
-# date: 20261113
+# date: 20261113, 20261215 (run length when all three hypotheses evolve)
 #
 # GitHub Actions must run this with R 4.5.0 (set r-version: '4.5.0' in the workflow; checked in section 1).
 # data/ is git-ignored, so the script generates the files simulate.r needs there:
@@ -56,7 +56,9 @@ SKIP_INTEGRATION <- tolower(Sys.getenv("TPN_SKIP_INTEGRATION")) %in% c("true", "
 skip_integration <- function() skip_if(SKIP_INTEGRATION, "TPN_SKIP_INTEGRATION is set")
 
 # Runs to test, in rerun.csv's format: seed index (row of seed.csv), scenario number (row of scenario.csv)
-RERUN <- data.frame(seed = 1L, scenario = c(639672, 639667, 639582, 629952))
+# 1409724: jumpH1, copyH1 and hAReomH1 all "evolving", so simulate.r uses the
+#          "evolving hypotheses generation number" of input-test.csv instead of the constant one
+RERUN <- data.frame(seed = 1L, scenario = c(639672, 639667, 639582, 629952, 1409724))
 
 GFITNESS_MD5 <- "78997b2adeeb616aa630c52bee023a40"     # MD5 of the original data/gFitness.csv
 GFF_NAME <- "GCA_000014365.gff"
@@ -131,7 +133,7 @@ CAPTURE <- c(
   "              i.mv = if (exists('i.mv', inherits = FALSE)) length(i.mv) else NA_integer_,",
   "              i.cp = if (exists('i.cp', inherits = FALSE)) length(i.cp) else NA_integer_,",
   "              reCom = if (exists('reCom', inherits = FALSE)) reCom else NA,",
-  "              eLim = eLim, gEn = gEn, r = as.character(getRversion()))",
+  "              eLim = eLim, gEn = gEn, gEn.max = gEn.max, r = as.character(getRversion()))",
   "saveRDS(state, args[6])")
 
 prepare <- function() {                  # builds the copy once, on first use
@@ -469,4 +471,14 @@ test_that("Jump 0, Copy 0, Recom 0.1: i.mv and i.cp both have length 0", {
   if (!run$ok) return(invisible())
   expect_identical(run$state$i.mv, 0L, info = paste(ended(run$state), "|", ABSENT))
   expect_identical(run$state$i.cp, 0L, info = paste(ended(run$state), "|", ABSENT))
+})
+
+test_that("All three hypotheses evolving: the run uses the longer generation number", {
+  skip_integration()
+  run <- run_case(1409724)
+  expect_true(run$ok, info = run$tail)
+  if (!run$ok) return(invisible())
+  pms <- utils::read.csv(file.path(raw_dir, "input-test.csv"))
+  expect_identical(run$state$gEn.max, as.numeric(pms$Value[pms$Type == "evolving hypotheses generation number"]),
+                   info = ended(run$state))
 })

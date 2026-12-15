@@ -5,7 +5,8 @@
 # in: Rscript simulate.r [../custom/loc/input.csv] [../custom/loc/seed.csv] [seed number] [../custom/loc/scenario.csv.gz] [scenario number]
 # out: NA
 # arg: 5 (optional)
-# date: 20260623, 20261006
+# date: 20260623, 20261006, 20261215 (rec.rate: the realised jump, copy and gene recombination rates per generation;
+#       host.0$asymmetricRecom: donor choice by segment length; 1000 generations when all three hypotheses evolve)
 
 argv=(commandArgs(T))
 if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv.gz", "523031")}
@@ -26,7 +27,11 @@ geneIn = gIn()
 recomG = geneIn$gene$locus_tag[!is.na(geneIn$gene$recombination)]
 rG = unique(substr(recomG, 2, nchar(recomG)))
 
+## Run length: the constant generation number of input.csv, except when all three rate hypotheses evolve
+## (jumpH1, copyH1, hAReomH1) - drift needs longer to show, so those runs use "evolving hypotheses generation number".
 gEn.max = xIn("host organism constant generation number")
+gEn.evo = xIn("evolving hypotheses generation number")
+if(length(gEn.evo) == 1 && all(c(tPn.0$jumpH1, tPn.0$copyH1, host.0$hAReomH1) == "evolving")){gEn.max = gEn.evo}; rm(gEn.evo)
 perturbGen = ceiling(rev(seq(1, gEn.max, gEn.max/(host.0$genotoxic+1))))-1
 perturbGen[perturbGen==0] = gEn.max + 1 # a numeric placeholder that can never achieve
 
@@ -38,6 +43,18 @@ tPn = data.frame(ini = strsplit(tPn.io(tPn.0), ";")[[1]], uniqID = tPn.0$uniqID)
 ##### Initiate record dataframes #####
 rec.host = rec.transposon = rec.offspring = rec.gRecom = rec.tpnCount = matrix(NA, nrow = gEn.max + 1, ncol = hPop <- xIn("host organism constant population size"))
 rec.Fitness = cbind(rec.host,rec.host); rec.Fitness[1,] = 1
+## Realised rates in force per generation (ana_contour.r draws their population means): the rates actually applied,
+## after the jumpH1 / copyH1 modifiers (charlesworth suppression, evolving drift) and the genotoxic multiplier, and
+## the gene recombination rate after the transposon genome-growth and machinery-disruption modifiers.
+## Row g + 1 = generation g, matching rec.tpnCount; generation 0 is NA (its rates are set in the first cycle).
+## Per rate: Mean / SD over the individuals, LogMean / LogSD of log10(rate) over those whose rate is above zero, and
+## Pos, how many those were. ana_contour.r draws the rates on the same log axis as the parameter grid, so it averages
+## the logs; individuals at rate 0 go to the axis's own zero mark, which is why they are counted, not dropped.
+rNm = paste0(rep(c("jump", "copy", "recom"), each = 5), c("Mean", "SD", "LogMean", "LogSD", "Pos"))
+rec.rate = matrix(NA_real_, nrow = gEn.max + 1, ncol = 1 + length(rNm), dimnames = list(NULL, c("nTpn", rNm)))
+rJ = rNm[1:5]; rC = rNm[6:10]; rR = rNm[11:15]
+sD = function(x){if(length(x) > 1) stats::sd(x) else 0} # one individual: no spread
+mOm = function(x){p = x[x > 0]; c(mean(x), sD(x), if(length(p) > 0) mean(log10(p)) else NA_real_, sD(log10(p)), length(p))}
 sim.df.col = c("familyTree", "hARecomRate", "transposon", "tpnFail", "host")
 sim.df = as.data.frame(matrix("", nrow = hPop, ncol = length(sim.df.col)))
 colnames(sim.df) = sim.df.col
@@ -174,6 +191,9 @@ repeat{
     s0.tpn$jumpRateFinal = s0.tpn$jumpRateFinal * ifelse(runif(nrow(s0.tpn)) > xIn("percentage transposon perturbation genotoxic")/100, 1, 0) * ifelse(runif(nrow(s0.tpn)) > xIn("percentage chance transposon perturbation boost")/100, 1, xIn("percentage amplitude transposon perturbation boost")/100)
   }
 
+  ## 2.3 Record the realised jump and copy rates of this generation's transposons (after every modifier above)
+  rec.rate[gEn + 1, c("nTpn", rJ, rC)] = c(nrow(s0.tpn), mOm(s0.tpn$jumpRateFinal), mOm(s0.tpn$copyRateFinal))
+
   # 3 Valid for activity? Jump? Copy? Replicating number? Replacement if jumped?
   ## 3.1 Set probabilities for activities
   s0.tpn[,c("mv", "mvhAR", "mvLoc", "cp", "cpRep")] = matrix(c(runif(nrow(s0.tpn) * 4), rpois(nrow(s0.tpn), 1)), ncol = 5)
@@ -284,10 +304,14 @@ repeat{
 
   ## 2.2 Number of recombined genes
     numGenes = gRecRate * (mean(geneIn$gene$length) * (1 + numGenes[,2] / geneIn$genome[2] * (host.0$recomH1!="switch")) * as.numeric(!(apply(reCom.df, 1, max) == 2)))
+  ## 2.3 Realised gene recombination rate per host, back on the recom scale (= recom x genome growth x machinery intact):
+  ##     the expectation each host recombines at, before its Poisson draw
+    eRecom = numGenes / (nrow(geneIn$gene) / 5000 * mean(geneIn$gene$length))
+    rec.rate[gEn + 1, rR] = mOm(eRecom); rm(eRecom)
     for(i in seq_len(hPop)){numGenes[i] = rpois(1, lambda = numGenes[i])}
     numGenes = pmin(numGenes, nrow(geneIn$gene))
     if(all(apply(reCom.df, 1, max) == 2) | all(numGenes==0)){reCom = FALSE}
-  }
+  }else{rec.rate[gEn + 1, rR] = c(0, 0, NA_real_, 0, 0)} # recom = 0: this scenario never recombines genes, so no positive rate to take a log of
 
   if(reCom){
   # 3 Hotspots selection
@@ -299,7 +323,8 @@ repeat{
   rGSel = NULL; for(i in hRecom){ rGSel = rbind(rGSel, cbind(gRc.prob(rGenes$gene[rGenes$host==i]), i)) };rm(i)
   colnames(rGSel)[3] = "host"
 
-  # 5 Calculate the probability of each gene in each host being selected
+  # 5 Length each host carries for every gene, as a share across hosts (transposons inserted included):
+  #   the donor weights of host.0$asymmetricRecom (used in 6.1 via gRc.donor, func.r)
   rGenes = matrix(rep(geneIn$gene$length, hPop), ncol = hPop)
   tpns = aggregate(size ~ host + gene, data = s0.final, FUN = sum)
   tpns = tpns[substr(tpns$gene,1,1)=="g",]
@@ -320,15 +345,21 @@ repeat{
   rGSel$paste = paste(rGSel$contiguous, rGSel$host, sep = ";")
 
   ## 6.1 Get genes for recombination
-  if(host.0$cell=="diploid"){ # gene recombine with its own
+  if(host.0$cell=="diploid"){ # gene recombine with its own homologous chromosome (no donor choice: asymmetricRecom does not apply)
     rGSel$src = rGSel$host; rGSel$chromosome = (as.numeric(substr(rGSel$locus_tag, 1, 1)) + 1) %% 2
   }else{ # gene recombine with other host cells
     x0 = unique(rGSel[, c("paste", "host")]) # one donor per block, incl. blocks wrapping past the last gene (they appear as two separate runs of rows)
-    x0$src = sample(seq_len(hPop), nrow(x0), replace = TRUE)
-    while(any(x0$host==x0$src)){ ## Get host cell excluding oneself
-      x1 = which(x0$host==x0$src)
-      x0$src[x1] = sample(seq_len(hPop), length(x1), replace = TRUE)
+    if(isTRUE(host.0$asymmetricRecom)){ ## longer segment -> linearly smaller chance of donating it (gRc.donor, func.r)
+      x1 = split(match(rGSel$locus_tag, geneIn$gene$locus_tag), rGSel$paste) # the rGenes rows of each block
+      x0$src = vapply(seq_len(nrow(x0)), function(i){gRc.donor(rGenes[x1[[x0$paste[i]]], , drop = FALSE], x0$host[i])}, integer(1))
       rm(x1)
+    }else{ ## every host equally likely to donate
+      x0$src = sample(seq_len(hPop), nrow(x0), replace = TRUE)
+      while(any(x0$host==x0$src)){ ## Get host cell excluding oneself
+        x1 = which(x0$host==x0$src)
+        x0$src[x1] = sample(seq_len(hPop), length(x1), replace = TRUE)
+        rm(x1)
+      }
     }
     x0$chromosome = sample(0:1, nrow(x0), replace = TRUE)
     rGSel$src = x0$src[match(rGSel$paste, x0$paste)]
@@ -406,8 +437,8 @@ print(warnings())
 if(!(tolower(xIn("full result")) %in% c("yes", "true"))){
   cat(date(),": simplified result export",argv[3],"-",argv[5],"\n")
   oUt = unique(ceiling(seq(1,nrow(rec.host), (nrow(rec.host)-1)/10)))
-  rec.host = rec.host[oUt,]; rec.transposon = rec.transposon[oUt,]; rec.offspring = rec.offspring[oUt,]; rec.gRecom = rec.gRecom[oUt,]; rec.tpnCount = rec.tpnCount[oUt,]
-  save(hOst, rec.host, rec.transposon, rec.offspring, rec.gRecom, rec.tpnCount, sim.df, file = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda"), compress = "xz")
+  rec.host = rec.host[oUt,]; rec.transposon = rec.transposon[oUt,]; rec.offspring = rec.offspring[oUt,]; rec.gRecom = rec.gRecom[oUt,]; rec.tpnCount = rec.tpnCount[oUt,]; rec.rate = rec.rate[oUt, , drop = FALSE]
+  save(hOst, rec.host, rec.transposon, rec.offspring, rec.gRecom, rec.tpnCount, rec.rate, sim.df, file = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda"), compress = "xz")
 }
 
 if(eLim == -1){tGt = "Transposons"}else if(eLim == -2){tGt = "Host population"}

@@ -5,7 +5,7 @@
 # in: source("func.r")
 # out: NA
 # arg: NA
-# date: 20260623, 20260928
+# date: 20260623, 20260928, 20261215
 
 # library(stringr)
 
@@ -251,9 +251,24 @@ gRc.prob = function(rGs, g.hotspot = geneIn$gene){
   return(g.hotspot[which(g.hotspot$contiguous>0),c("locus_tag", "contiguous")])
 }
 
+##### Gene recombination: which host donates a block of genes (haploid hosts) #####
+## gShare: the block's genes (rows) x hosts (columns) share of gene length, transposons inserted included
+##         (rGenes in simulate.r); self: the recipient host, which never donates to itself.
+## host.0$asymmetricRecom == TRUE uses this: a host's chance of donating falls linearly with the length it carries
+## (w = sum(L) - L), so the longest copy of the block is the least likely donor and every other host keeps a chance.
+## FALSE keeps every host equally likely (simulate.r samples uniformly instead of calling this).
+gRc.donor = function(gShare, self){
+  L = colSums(gShare)
+  w = sum(L) - L
+  w[apply(gShare == 0, 2, any)] = 0 # a host whose copy of a block gene is broken (tpnFail) cannot donate it
+  w[self] = 0
+  if(sum(w) <= 0){w[] = 1; w[self] = 0} # every other host is broken or carries nothing: fall back to equal chances
+  return(sample.int(length(w), 1, prob = w))
+}
+
 ##### Save intermediate simulation records #####
 tpnSave = function(fNam, en = parent.frame()){ # records so far, with sim.df as it was at the latest snapshot (sim.df.snap)
-  x = mget(c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.Fitness"), envir = en)
+  x = mget(c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.rate", "rec.Fitness"), envir = en)
   x$sim.df = get("sim.df.snap", envir = en)
   save(list = names(x), envir = list2env(x), file = fNam, compress = "xz")
 }

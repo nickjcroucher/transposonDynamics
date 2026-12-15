@@ -3,9 +3,11 @@
 # script: setScenario.r
 # desc: set scenario into a csv file
 # in: Rscript setScenario.r
-# out: raw/scenario.csv (local) and raw/scenario.csv.gz (tracked in git)
+# out: raw/template-tpn.csv, raw/template-host.csv, raw/scenario.csv (local) and raw/scenario.csv.gz (tracked in git),
+#      and the run lists data/rerun.csv (main batch), data/rerun-evolving.csv (its all-evolving runs) and
+#      data/rerun-xmas.csv (the special batches of src_ind/christmasRun.sh)
 # arg: 0
-# date: 20260707,20260721
+# date: 20260707,20260721,20261215
 
 pRt = 1
 
@@ -55,6 +57,7 @@ pAr = list(
   homologousAutoRecom = (seq_len(11)-1)/10,
   hAReomH1 = c("fixed", "evolving"),
   transposonEffect = c(T,F),
+  asymmetricRecom = c(T,F), # whether longer genes affect probability of being selected as a gene donor
   genotoxic = 0:4 # number of genotoxic events
 )
 
@@ -74,9 +77,9 @@ if(pRt>0){write.csv(sCe, "../raw/scenario.csv", row.names = F, quote = F) # plai
   system2("gzip", c("-9", "-n", "-k", "-f", "../raw/scenario.csv"))} # raw/scenario.csv.gz is the tracked copy; simulate.r, ana_contour.r and the container read it directly
 
 ##### f: Set rerun scenarios #####
-sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 0, rH = "switch", cT = "haploid", eSs = .1, hAR = 0, hH = "fixed", tE = FALSE, gT = 0, tpn = a, host = a0, sce = sCe){
+sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 0, rH = "switch", cT = "haploid", eSs = .1, hAR = 0, hH = "fixed", tE = FALSE, aR = TRUE, gT = 0, tpn = a, host = a0, sce = sCe){
   tpn = tpn$uniqID[which(tpn$jumpRate %in% jp & tpn$jumpH1 %in% jH & tpn$copyRate %in% cp & tpn$copyH1 %in% cH & tpn$copyDir %in% cD)]
-  host = row.names(host)[which(a0$recom %in% rc & a0$recomH1 %in% rH & a0$cell %in% cT & a0$essentialGeneMaxFitness %in% eSs & a0$homologousAutoRecom %in% hAR & a0$hAReomH1 %in% hH & a0$transposonEffect %in% tE & a0$genotoxic %in% gT)]
+  host = row.names(host)[which(a0$recom %in% rc & a0$recomH1 %in% rH & a0$cell %in% cT & a0$essentialGeneMaxFitness %in% eSs & a0$homologousAutoRecom %in% hAR & a0$hAReomH1 %in% hH & a0$transposonEffect %in% tE & a0$asymmetricRecom %in% aR & a0$genotoxic %in% gT)]
   x = which(sce$transposon %in% tpn & sce$host %in% host)
   x = as.data.frame(cbind(rep(seq_len(10), each = length(x)), x))
   return(x)
@@ -87,5 +90,19 @@ sceSet = function(jp = 0, jH = "fixed", cp = 0, cH = "fixed", cD = "both", rc = 
 # res = as.data.frame(cbind(rep(seq_len(10), each = length(res)), res))
 
 ##### Set scenarios #####
-res = sceSet(jp = unique(a$jumpRate), jH = unique(a$jumpH1), cp = unique(a$copyRate), cH = unique(a$copyH1), rc = unique(a0$recom), cT = unique(a0$cell), eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = unique(a0$hAReomH1))
+res = sceSet(jp = unique(a$jumpRate), jH = unique(a$jumpH1), cp = unique(a$copyRate), cH = unique(a$copyH1), rc = unique(a0$recom), cT = unique(a0$cell), eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = unique(a0$hAReomH1), aR = unique(a0$asymmetricRecom))
 if(pRt>0){write.table(unique(res), "../data/rerun.csv", sep = ",", row.names = F, col.names = F, quote = F)}
+
+##### Run lists of parts of the main batch, and of the special batches #####
+## 1 The runs of data/rerun.csv whose three rate hypotheses all evolve: simulate.r gives them 1000 generations
+##   instead of 200, and ana_contour.r maps one run length at a time, so they are mapped on their own
+##   (ana_contour.r rerun=../data/rerun-evolving.csv).
+evo = sceSet(jp = unique(a$jumpRate), jH = "evolving", cp = unique(a$copyRate), cH = "evolving", rc = unique(a0$recom), cT = unique(a0$cell), eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = "evolving", aR = unique(a0$asymmetricRecom))
+if(pRt>0){write.table(unique(evo), "../data/rerun-evolving.csv", sep = ",", row.names = F, col.names = F, quote = F)}
+
+## 2 Special batches of src_ind/christmasRun.sh: no gene recombination, across every jump and copy rate, all three
+##   hypotheses fixed, homologousAutoRecom = 0.5, haploid hosts, every other parameter at its default. The two
+##   batches run this same list and differ only in their gene fitness table (src/gFitness_special.r), so their
+##   results are kept apart by batch (data/sum/<batch>) rather than by run list.
+xmas = sceSet(jp = unique(a$jumpRate), cp = unique(a$copyRate), rc = 0, hAR = .5)
+if(pRt>0){write.table(unique(xmas), "../data/rerun-xmas.csv", sep = ",", row.names = F, col.names = F, quote = F)}

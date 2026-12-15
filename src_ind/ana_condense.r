@@ -8,10 +8,11 @@
 #       data dir  holds ana--<rep>_<scenario>.rda;  log dir holds pj02-nf-<rep>_<scenario>.log
 #     run by sim_run.sh inside the simulation container (base R only), on the node's local copies of the run files
 #     (one run per call there; several runs per runs.csv also work)
-# out: <out.rds> = list(runs = data.frame(rep, sce, end, eGen, mtime), ana = list of anaIn() results, one per row)
-#      ~3.5 kB per run (201 generations): ~7 MB per bundle of 2000, ~2.4 GB for the 699,840 runs of data/rerun.csv
+# out: <out.rds> = list(runs = data.frame(rep, sce, end, eGen, mtime), ana = list of anaIn() results, one per row;
+#      the realised rates thinned to every rStep generations, ana_read.r)
+#      ~3 kB per run (201 generations): ~6 MB per bundle of 2000, ~4.2 GB for the 1,399,680 runs of data/rerun.csv
 # arg: 4
-# date: 20261214
+# date: 20261214, 20261215
 
 argv = commandArgs(TRUE)
 if(length(argv) != 4){stop("Usage: Rscript ana_condense.r <runs.csv> <data dir> <log dir> <out.rds>")}
@@ -31,6 +32,7 @@ end = lapply(seq_len(nrow(rs)), function(k){
 rs = cbind(rs, do.call(rbind, end), mtime = as.numeric(file.mtime(lg)))
 row.names(rs) = NULL
 ana = lapply(file.path(argv[2], paste0("ana--", rs$rep, "_", rs$sce, ".rda")), anaIn)
+ana = lapply(ana, function(a){if(!is.null(a$rate)){a$rate = rateThin(a$rate)}; a}) # realised rates every rStep generations (ana_read.r)
 
 ## COORD: written under a .part name and renamed: ana_contour.r reads only *.rds, so never a half-written summary
 tmp = paste0(argv[4], ".part")

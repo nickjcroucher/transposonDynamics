@@ -8,7 +8,7 @@
 #      <ledger.csv> one "replicate,scenario" line appended per run with a completion line (read by tpnMassRun.nf)
 #      stdout: "<n runs> <n finished>"
 # arg: 3
-# date: 20261214
+# date: 20261214, 20261215
 
 argv = commandArgs(TRUE)
 if(length(argv) != 3){stop("Usage: Rscript ana_bundle.r <out.rds> <folder of per-run .rds> <ledger.csv>")}
