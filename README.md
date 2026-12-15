@@ -8,7 +8,7 @@ The pipeline, from sequencing reads to maps across a batch of runs:
 
 1. **Tn-seq reads → gene counts.** [TraDIS2counts](https://github.com/ph-u/TraDIS2counts) maps the reads and counts insertions per gene. The counts become a `locus_tag,count` table (`data/tnseq.csv`; for yeast SATAY data, `src_ind/satay_tnseq.sh` makes it).
 2. **Gene counts → gene fitness.** `src/gFitness.r` writes `data/<ref>-gFitness.csv`, where `<ref>` is the accession on that organism's `ref genome` line of `input.csv` (e.g. `data/GCA_000014365-gFitness.csv`).
-3. **Simulation.** `src/simulate.r` runs in the container, one run per `seed index,scenario number` line of `data/rerun.csv`. Each run reads its host's reference GFF and fitness table and writes `tPn--*.rda`, `ana--*.rda` and a log. Small batches: `sangerHPC.sh` (files in `data/` and `work/`). Large batches: `src_ind/run_batch.sh` (several batches in turn: `src_ind/christmasRun.sh`) → `tpnMassRun.nf` (one LSF job per run, `sim_run.sh`, on node-local disk) → `pack_runs.sh`, which packs finished runs into bundles of 2,000: a summary in `data/sum/` and a tar of every output in `data/arc/`.
+3. **Simulation.** `src/simulate.r` runs in the container, one run per `seed index,scenario number` line of `data/rerun.csv`. Each run reads its host's reference GFF and fitness table and writes `tPn--*.rda`, `ana--*.rda` and a log. Small batches: `sangerHPC.sh` (files in `data/` and `work/`). Large batches: `src_ind/run_batch.sh` (several batches in turn, split by run length and queue: `src_ind/christmasRun.sh`) → `tpnMassRun.nf` (one LSF job per run, `sim_run.sh`, on node-local disk; a run longer than the queue's limit is spread over several jobs) → `pack_runs.sh`, which packs finished runs into bundles of 2,000: a summary in `data/sum/` and a tar of every output in `data/arc/`.
 4. **Batch maps.** `src_ind/ana_contour.sh` runs `ana_contour.r`, which reads the bundle summaries (or, for small batches, the `ana` files and logs) and writes contour maps to `res/`.
 
 - [Quick start](#quick-start)
@@ -92,7 +92,14 @@ tmux new -s pj02
 cd src_ind
 bash christmasRun.sh                              # everything, in the order below
 bash christmasRun.sh --only xmas1 --only xmas2    # the two special batches only
+bash christmasRun.sh --only evolving              # the 1000-generation batch only
 bash christmasRun.sh --maps-only                  # remap what has been packed so far
+```
+
+`christmasRun.sh` holds the shell for as long as the batches run, hence `tmux`; closing the window stops them. The weekly maps are a separate LSF job and need no shell of their own:
+
+```bash
+cd src_ind && bsub < ana_weekly.sh
 ```
 
 | Step | What it does |
@@ -336,9 +343,9 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 
 | Run list | Runs |
 |---|---|
-| `data/rerun.csv` | the main batch: every jump and copy rate and hypothesis, every recombination rate, both cell types, `homologousAutoRecom` 0 / 0.5 / 1, both `asymmetricRecom` values, 10 replicates |
-| `data/rerun-evolving.csv` | the runs of `rerun.csv` whose three hypotheses all evolve, which run for 1000 generations: a batch of its own, chunked across several jobs, and mapped on its own |
-| `data/rerun-main.csv` | everything else in `rerun.csv`, 200 generations each: the batch that fits a 12 h queue as it is |
+| `data/rerun.csv` | every run of the study: every jump and copy rate and hypothesis, every recombination rate, both cell types, `homologousAutoRecom` 0 / 0.5 / 1, both `asymmetricRecom` values, 10 replicates. `christmasRun.sh` runs it as the two batches below, not as one |
+| `data/rerun-main.csv` | everything in `rerun.csv` except the all-evolving runs, 200 generations each: the batch that fits a 12 h queue as it is (1,321,920 runs) |
+| `data/rerun-evolving.csv` | the runs of `rerun.csv` whose three hypotheses all evolve, which run for 1000 generations: a batch of its own, chunked across several jobs, and mapped on its own (77,760 runs) |
 | `data/rerun-xmas.csv` | the special batches (see [Special batches](#special-batches-christmasrunsh)): no gene recombination across every jump and copy rate, all three hypotheses fixed, `homologousAutoRecom` 0.5, haploid, everything else at its default |
 
 Scenario numbers are positions in `raw/scenario.csv`, so **any change to the templates renumbers every scenario**: rerun `setScenario.r`, copy the new `data/rerun*.csv` and `raw/scenario.csv.gz` across, and treat earlier results as belonging to the old numbering.

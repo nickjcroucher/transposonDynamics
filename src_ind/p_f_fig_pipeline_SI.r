@@ -230,7 +230,7 @@ draw <- function() {
   m3 <- step(X[1], m2$bot - gb, CW, "3", "Initial population",
              "genome variants: Tn ~ Poisson(mean), ≥ 1\nrandom sites, never in genes with w < 0.01\nhaploid: copy 1 = copy 0; diploid: two variants\nN hosts; repair rate from host template")
   m4 <- step(X[1], m3$bot - gb - 2.5, CW, "4", "Record generation t",
-             "Tn strings, genealogy, recombined genes,\nTn counts, fitness shares, repair rates\nevery plotEvery gen.: tPn--*.rda + (P)",
+             "Tn strings, genealogy, recombined genes,\nTn counts, fitness shares, repair rates\nevery plotEvery gen.: tPn--*.rda + (P)\nthat save also resumes a chunked run",
              fill = tint(oi["grey"], 0.86))
   for (p in list(c(m1$bot, m2$top), c(m2$bot, m3$top), c(m3$bot, m4$top))) path(c(X[1], X[1]), p)
   d1 <- diamond(X[1], m4$bot - gb - 4.2, 24, 8.4, "t = G ?", oi["grey"])
@@ -296,7 +296,7 @@ draw <- function() {
   c3b <- step(X[4], c2b$bot - gb, CW, "16", "Blocks",
               "grow into neighbours while U(0, 1) ≤\nΣ 2^(−distance / 1 kb); circular (gRc.prob)", oi["green"])
   c4b <- step(X[4], c3b$bot - gb, CW, "17", "Donor",
-              "haploid: random other host and copy\ndiploid: own homologue (gene conversion)", oi["green"])
+              "haploid: another host and copy; with\nasymmetricRecom its chance falls with the\nlength it carries, else all are equal\ndiploid: own homologue (gene conversion)", oi["green"])
   c5b <- step(X[4], c4b$bot - gb, CW, "18", "Transfer",
               "recipient Tn in block → donor Tn\nbreaks inside the block cleared", oi["green"])
   for (p in list(c(c1b$bot, c2b$top), c(c2b$bot, c3b$top), c(c3b$bot, c4b$top), c(c4b$bot, c5b$top)))
@@ -315,7 +315,7 @@ draw <- function() {
              "genealogy; initial-host lineages\nShannon diversity of fitness shares\nTn copy number; Tn age; genes hit by w\n→ ana--*.pdf, ana--*.rda",
              oi["grey"], lty = "22", fill = "white")
   en <- step(X[3], a5$bot - 11, CW, NULL, "End of run",
-             "print warnings; full result = no → keep\n~11 evenly spaced generations, save .rda\nlog: ‘simulation completed’", INK, fill = "white")
+             "print warnings; full result = no → keep\n~11 evenly spaced generations, save .rda\nlog: ‘simulation completed’, or ‘simulation\npaused’ at a wall-clock budget (next job\ncarries on from the last save)", INK, fill = "white")
   stopMark(en$r - 2.6, en$top - 2.5, NULL)
 
   # glyph/shape key, under the lowest element
