@@ -30,9 +30,10 @@
 
 PATH="/software/isg/private/wrappers/apptainer/1.4.0:$PATH" # apptainer, for the table check against the container (as in src/sangerHPC_child.sh)
 mkdir -p ../work ../res
-# COORD: sums=../data/sum reads every batch's summaries (data/sum/<batch>/bundle-*.rds); runs listed in data/rerun.csv
-#        but in no bundle yet (running, or staged and not yet packed) are reported as skipped in
-#        res/ana_contour--<date>_runs.csv, so a run mid-batch is fine
+# COORD: sums=../data/sum reads every batch's summaries (data/sum/<batch>/bundle-*.rds). Batches share scenario
+#        numbers, so once more than one batch is packed, point sums= at one batch's folder through ANA_OPT (run_batch.sh
+#        and christmasRun.sh always do). Runs in the run list but in no bundle yet (running, or staged and not yet
+#        packed) are reported as skipped in res/ana_contour--<date>_runs.csv, so a run mid-batch is fine
 Rscript ana_contour.r sums=../data/sum ${ANA_OPT:-} # ANA_OPT: later options win, so sums= and rerun= can be replaced
 
 exit

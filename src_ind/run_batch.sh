@@ -35,7 +35,7 @@
 #     e.g. bash run_batch.sh
 #          bash run_batch.sh -- --rerun ../data/rerun_failed.csv        (runs that did not finish, as a batch of their own)
 #          bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc       (bundle tars on NFS instead of lustre)
-# out: as tpnMassRun.nf, pack_runs.sh and ana_contour.sh (res/ana_contour--<date>.*); log: work/run_batch-<date>.log
+# out: as tpnMassRun.nf, pack_runs.sh and ana_contour.sh (res/ana_contour--<date>-<batch>.*); log: work/run_batch-<date>.log
 #      exit 0 done or handed over; 1 bad option, another copy running, quota too tight, paused or packing failed;
 #      130 interrupted; other: Nextflow's exit code
 # arg: 0 (options above are optional)
@@ -182,13 +182,16 @@ if (( doSim )); then
 fi
 
 ##### 3 Contour maps #####
-# COORD: ana_contour.sh reads every bundle summary under data/sum/ (all batches; a run in several: its latest log wins),
-#        so after a --rerun of the failed runs this step covers the whole of data/rerun.csv again. It can also be
-#        submitted by hand at any time (bsub < ana_contour.sh) to see the batch so far (packed runs only).
+# COORD: this batch only: sums=<sum> reads its own bundle summaries and rerun=<run list> its own runs. Batches share
+#        scenario numbers (the special batches of christmasRun.sh are a subset of data/rerun.csv on another gene
+#        fitness table), so a map over data/sum as a whole would mix them. A --rerun of the failed runs maps that list
+#        alone; for the whole batch again, submit ana_contour.sh by hand with the batch's own sums= and rerun=.
+#        It can be submitted by hand at any time to see the batch so far (packed runs only).
 if (( doCon )); then
   phase=contour
-  say "submitting ana_contour.sh and waiting for it (bsub -K)"
+  say "submitting ana_contour.sh and waiting for it (bsub -K): sums=$sum rerun=$rerun tag=$batch"
   # COORD: LSF options given here, as in ana_contour.sh's header (they win over the file's own, whatever their form)
+  ANA_OPT="sums=$sum rerun=$rerun tag=$batch ${ANA_OPT:-}" \
   bsub -K -q week -G ph17g -n 4 -M 96000 -R "select[mem>96000] rusage[mem=96000] span[hosts=1]" -J anaContour \
     -o ../work/ana_contour-%J.o -e ../work/ana_contour-%J.e < ana_contour.sh; rc=$?
   say "ana_contour.sh finished (exit $rc); outputs in $pj/res, log in $pj/work/ana_contour-<job>.{o,e}"
