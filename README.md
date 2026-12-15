@@ -614,5 +614,5 @@ Results made with code before these commits differ from current results for the 
 | `1f94976` | Intergenic regions are exchanged only between genes of the same block | `recom > 0`, mainly diploid |
 | `7c7923e` | One donor per block, including blocks that wrap past the last gene; the intergenic region across the origin is exchanged with them | `recom > 0` (one donor per block: haploid only) |
 | `1c412f4` | Plots every 5 generations instead of every generation (no change to the simulated dynamics) | Runtime only |
-| `e2bf88a` | `asymmetricRecom` added to the host template: scenario numbers are renumbered, and `TRUE` makes a longer segment less likely to be donated | All runs; the donor rule itself: haploid `recom > 0` |
-| `e2bf88a` | 1000 generations instead of 200 when `jumpH1`, `copyH1` and `hAReomH1` all evolve | Those runs |
+| `f38052e` | `asymmetricRecom` added to the host template: scenario numbers are renumbered, and `TRUE` makes a longer segment less likely to be donated | All runs; the donor rule itself: haploid `recom > 0` |
+| `f38052e` | 1000 generations instead of 200 when `jumpH1`, `copyH1` and `hAReomH1` all evolve | Those runs |
