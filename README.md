@@ -81,7 +81,7 @@ bash run_batch.sh -- --rerun ../data/rerun_failed.csv    # runs that did not fin
 bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc   # bundle tars on NFS instead of lustre
 ```
 
-`run_batch.sh` options: `--floor` (warn below this many free files, 50,000), `--stop` (stop Nextflow below this, 20,000), `--share` (largest share of the free files the batch may hold, 0.5), `--every` (seconds between packing rounds, 600), `--bundle` (runs per bundle, 2,000), `--lock-wait` (seconds to wait for another coordinator, 0; the driver job uses 7,200), `--no-contour`, `--contour-only`. `tpnMassRun.nf` options go after `--`: `--rerun` (run list, default `data/rerun.csv`), `--batch`, `--stage`, `--sum`, `--arc` (folders), `--pull false` (keep the current container), `--queue` (default `week`), `--mem` (MB per run), `--retries`, `--exclude 'node-a node-b'` (hosts to avoid). The log is `work/run_batch-<date>.log`. To look at one run, find its bundle tar in `data/arc/` and extract the run's own tar from it. `pack_runs.sh` can also be run by hand (see its header).
+`run_batch.sh` options: `--floor` (warn below this many free files, 50,000), `--stop` (stop Nextflow below this, 20,000), `--share` (largest share of the free files the batch may hold, 0.5), `--every` (seconds between packing rounds, 600), `--bundle` (runs per bundle, 2,000), `--lock-wait` (seconds to wait for another coordinator, 0; the driver job uses 7,200), `--no-contour`, `--contour-only`. `tpnMassRun.nf` options go after `--`: `--rerun` (run list, default `data/rerun.csv`), `--batch`, `--stage`, `--sum`, `--arc` (folders), `--pull false` (keep the current container), `--queue` (default `week`), `--mem` (MB per run), `--retries`, `--budget` (minutes per job; above 0 a run too long for the queue's limit is spread over several jobs, see [Which queue](#which-queue-and-why-runs-are-chunked)), `--chunks` (the most jobs one run may take), `--exclude 'node-a node-b'` (hosts to avoid). The log is `work/run_batch-<date>.log`. To look at one run, find its bundle tar in `data/arc/` and extract the run's own tar from it. `pack_runs.sh` can also be run by hand (see its header).
 
 ### Special batches (`christmasRun.sh`)
 
@@ -100,8 +100,10 @@ bash christmasRun.sh --maps-only                  # remap what has been packed s
 | 0 prep | One LSF job: pull the container into `src/`, remake the measured fitness tables (`gFitness.r`), write the special tables (`gFitness_special.r`) and each special batch's settings file |
 | 1 `xmas1` | Special batch on **flat** gene fitness: every gene of the reference GFF at fitness 1, so no gene is ever essential |
 | 2 `xmas2` | Special batch on **full** gene fitness: no gene at 0 and no gene of the GFF missing — zeros and genes absent from the measured table take its smallest fitness above 0 (`gIn()` reads a missing gene as fitness 0, so leaving one out would make it essential after all) |
-| 3 `main` | The whole parameter space (`data/rerun.csv`) on the measured tables |
-| 4 maps | One `ana_contour.sh` job per batch, each with its own `tag=`, plus one for `data/rerun-evolving.csv` |
+| 3 `main` | The parameter space apart from its all-evolving runs (`data/rerun-main.csv`), 200 generations each, on the measured tables |
+| 4 `evolving` | The all-evolving runs (`data/rerun-evolving.csv`), 1000 generations each, chunked across several jobs |
+| 5 `stragglers` | Whatever each batch gave up on (`data/<batch>_failed.csv`), once more on the long queue, where a chunk is worth days rather than hours, under the same batch name |
+| 6 maps | One `ana_contour.sh` job per batch, each with its own `tag=` |
 
 Both special batches run the same 360 runs (`data/rerun-xmas.csv`) and differ only in their gene fitness table, so they are kept apart by batch name: `data/sum/xmas1/` and `data/sum/xmas2/`, mapped to `res/ana_contour--<date>-xmas1.*` and `...-xmas2.*`.
 
@@ -109,7 +111,34 @@ A batch runs on its own settings file, which is how it gets its own fitness tabl
 
 The main batch runs for weeks, so it can be left to LSF instead of `tmux`: run the special batches here (`--only xmas1 --only xmas2 --no-maps`), submit the main one as its own driver job (`bsub < run_batch.bsub`), then map everything with `bash christmasRun.sh --maps-only`.
 
-`christmasRun.sh` needs these in `data/`: `input.csv`, `tnseq.csv`, the GFFs, and the run lists `rerun.csv`, `rerun-evolving.csv` and `rerun-xmas.csv` from `setScenario.r`. Its log is `work/christmasRun-<date>.log`; each batch also keeps its own `work/run_batch-<date>.log`.
+`christmasRun.sh` needs these in `data/`: `input.csv`, `tnseq.csv`, the GFFs, and the run lists `rerun-main.csv`, `rerun-evolving.csv` and `rerun-xmas.csv` from `setScenario.r`. Its log is `work/christmasRun-<date>.log`; each batch also keeps its own `work/run_batch-<date>.log`.
+
+#### Which queue, and why runs are chunked
+
+The two usable queues are very unlike each other (`bqueues -l normal week`):
+
+| Queue | Run limit | Hosts | Jobs at once, cluster-wide |
+|---|---|---|---|
+| `normal` | 12 h | `standard_hosts`, ~15,000 slots | no cap |
+| `week` | 7 d | `basement_hosts`, ~3,300 slots | 3,000 |
+
+`week` is a far smaller machine than `normal` and is capped, so steps 1–4 run on `normal` (`--queue`) and `week` is kept for step 5 (`--long-queue`). The GPU queues cannot be used at all: `gpu-long` and `gpu-week` do not exist on farm22, and the farm's submission hook rejects a job sent to `gpu` or `gpu-basement` without a GPU request, which these runs have no use for.
+
+A 200-generation run fits 12 h comfortably — of 5,639 measured runs, 99.5% finished inside it and the longest took 27.6 h — so step 3 needs nothing special. A 1000-generation run does not, so step 4 is chunked: `tpnMassRun.nf --budget` gives each job that many minutes, and when the budget runs out `simulate.r` stops at its next save and prints `simulation paused`. `sim_run.sh` leaves the state in `data/tPn--<rep>_<sce>.rda` and exits 67, which Nextflow answers by submitting the run again; the next job loads that state and carries on. Because `tpnSave()` keeps the generation reached and the random number state along with the records, a chunked run gives exactly what one uninterrupted run gives — `test_simulation.r` checks that. `--chunks` caps how many jobs one run may be spread over; a run that is still unfinished then goes to `data/<batch>_failed.csv` for step 5.
+
+Step 5 is chunked too, with `--long-budget` just under `week`'s 7-day limit, so no run is long enough to defeat the pipeline: one that needs more than one go there simply takes another. For the very worst runs, `--long-queue basement` gives 30 days a chunk on the same hosts.
+
+A paused run costs one lustre file and tens of MB until it finishes, which the quota check in `run_batch.sh` already allows for.
+
+#### Weekly maps while the batch runs (`ana_weekly.sh`)
+
+```bash
+cd src_ind && bsub < ana_weekly.sh
+```
+
+`src_ind/ana_weekly.sh` maps the model space every Monday at 12:00 for as long as any batch is still running, so the picture so far can be reviewed without stopping anything. Each run books the next Monday first (`bsub -b`, so LSF holds one job as `PEND` until then), then submits one `ana_contour.sh` job per batch that has summaries by then (`christmasRun.sh --maps-only --no-wait`, so the maps run side by side and the weekly job itself is over in seconds). Once every batch is marked finished it submits one last round and books nothing more, so the chain ends with the final maps.
+
+`bjobs -J pj02weekly` shows what is booked; `bkill -J pj02weekly` stops the weekly maps without touching anything already submitted. `AW_BATCH` sets which batches to watch.
 
 ### Minimal directory layout
 
@@ -126,6 +155,7 @@ project/
 │   └── sangerHPC_child.sh              [sim] one array task
 ├── src_ind/
 │   ├── christmasRun.sh                 [sim, ana] every batch in turn (special batches, then the main one) and a map per batch
+│   ├── ana_weekly.sh                    [ana] LSF job: maps every batch each Monday 12:00 while the batches run
 │   ├── run_batch.sh                    [sim, ana] large batches: quota check, tpnMassRun.nf + pack_runs.sh, then ana_contour.sh
 │   ├── run_batch.bsub                  [sim, ana] LSF driver job for run_batch.sh: bsub < run_batch.bsub
 │   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver: one LSF job per run, at most 9,999 queued
@@ -145,8 +175,9 @@ project/
 │   ├── GCA_000014365-gFitness.csv      [sim] haploid gene fitness
 │   ├── GCA_000146045.gff               [sim] diploid reference genome (S. cerevisiae S288C), from ref_genome_prep.sh ... diploid
 │   ├── GCA_000146045-gFitness.csv      [sim] diploid gene fitness, from SATAY counts (satay_fit.sh)
-│   ├── rerun.csv                       [sim, ana] the batch: "seed index,scenario number" per line; the runs to map
-│   ├── rerun-evolving.csv              [ana] the runs of rerun.csv that run 1000 generations, mapped on their own
+│   ├── rerun.csv                       [sim, ana] every run: "seed index,scenario number" per line; the runs to map
+│   ├── rerun-main.csv                  [sim, ana] rerun.csv without its all-evolving runs: 200 generations each
+│   ├── rerun-evolving.csv              [sim, ana] the runs of rerun.csv that run 1000 generations, a batch of their own
 │   ├── rerun-xmas.csv                  [sim, ana] the special batches (christmasRun.sh)
 │   ├── input-xmas1.csv, input-xmas2.csv  [sim] christmasRun.sh: data/input.csv with another gene fitness table
 │   ├── GCA_000014365-gFitness-flat.csv   [sim] every gene at fitness 1 (gFitness_special.r)
@@ -306,7 +337,8 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 | Run list | Runs |
 |---|---|
 | `data/rerun.csv` | the main batch: every jump and copy rate and hypothesis, every recombination rate, both cell types, `homologousAutoRecom` 0 / 0.5 / 1, both `asymmetricRecom` values, 10 replicates |
-| `data/rerun-evolving.csv` | the runs of `rerun.csv` whose three hypotheses all evolve, which run for 1000 generations: a list for mapping them on their own, not a batch to simulate again |
+| `data/rerun-evolving.csv` | the runs of `rerun.csv` whose three hypotheses all evolve, which run for 1000 generations: a batch of its own, chunked across several jobs, and mapped on its own |
+| `data/rerun-main.csv` | everything else in `rerun.csv`, 200 generations each: the batch that fits a 12 h queue as it is |
 | `data/rerun-xmas.csv` | the special batches (see [Special batches](#special-batches-christmasrunsh)): no gene recombination across every jump and copy rate, all three hypotheses fixed, `homologousAutoRecom` 0.5, haploid, everything else at its default |
 
 Scenario numbers are positions in `raw/scenario.csv`, so **any change to the templates renumbers every scenario**: rerun `setScenario.r`, copy the new `data/rerun*.csv` and `raw/scenario.csv.gz` across, and treat earlier results as belonging to the old numbering.
@@ -553,7 +585,7 @@ Estimated runtime for 200 generations with 1,000 hosts:
 | `recom = 0.1`, haploid | ~10.4 h | ~4.5 h |
 | `recom = 0.1`, diploid | ~9.8 h | ~3.9 h |
 
-Runs whose three hypotheses all evolve simulate 1000 generations, so they cost about five times the figures above (still well inside the `week` queue). They are 77,760 of the 1,399,680 runs of `data/rerun.csv`.
+Runs whose three hypotheses all evolve simulate 1000 generations, and they cost far more than five times the figures above: the time a generation takes grows as transposons accumulate, so across 5,515 measured runs the second hundred generations took about 1.65 times the first. Extrapolating each run's own growth puts the median 1000-generation run near 13 h and the slowest well past a week, with the gene recombination rate deciding almost all of it (at `recom` ≤ 1e-4 most would fit 12 h; at `recom` 0.1 almost none fit even 48 h). They are 77,760 of the 1,399,680 runs of `data/rerun.csv`, which is why they are a batch of their own and chunked — see [Which queue](#which-queue-and-why-runs-are-chunked).
 
 These estimates were made while records were still saved every generation. Saving on the `plotEvery` schedule shortens runs further, most of all for recombination scenarios, where saving made up most of each generation's non-plotting time.
 

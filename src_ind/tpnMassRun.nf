@@ -26,13 +26,19 @@
 //              --fitness true   remake data/<ref>-gFitness.csv from data/tnseq.csv; false keeps the tables in data/
 //                            as they are (the special tables of src/gFitness_special.r)
 //              --queue week  --mem 8000  --group ph17g   LSF queue, memory (MB) and user group per run
+//              --budget 0    minutes of wall clock per job. 0 gives each run one job, which must then be shorter
+//                            than the queue's run limit. Above 0, a run too long for that limit saves and stops at
+//                            its budget, and is submitted again to carry on from that save (simulate.r, sim_run.sh),
+//                            so a short queue with many free slots can run it: set it below the queue's run limit.
+//              --chunks 50   with --budget, the most jobs one run may be spread over
 //              --retries 2   extra attempts for a run that ends without its completion line
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
 // out: <stage>/<rep>_<sce>-<LSF job>.tar per ended attempt (then packed by pack_runs.sh into <arc>/ and <sum>/)
 //      data/<batch>_failed.csv  runs that ended without a completion line after every attempt, in rerun.csv format
 //      <pj>/nf-work  Nextflow task folders (~9 files per job), removed by pack_runs.sh soon after each job ends
 // arg: 0 (options above are optional)
-// date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table)
+// date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table;
+//       --budget / --chunks: a run longer than the queue's limit is spread over several jobs)
 
 nextflow.enable.dsl = 2
 
@@ -49,6 +55,8 @@ params.queue    = 'week'
 params.mem      = 8000
 params.group    = 'ph17g'
 params.retries  = 2
+params.budget   = 0                           // minutes of wall clock per job; 0 = each run in one job (see --chunks)
+params.chunks   = 50                          // with --budget, the most jobs one run may be spread over
 params.exclude  = ''
 params.apptainer = '/software/isg/private/wrappers/apptainer/1.4.0'
 params.nfConfig = false                       // set to true by src_ind/nextflow.config (checked)
@@ -104,14 +112,18 @@ process SETUP {
     """
 }
 
-// One simulation run = one LSF job (sim_run.sh)
-// COORD: exit 0 only with the run's completion line; otherwise Nextflow retries (each attempt is staged, logs kept)
+// One simulation run = one LSF job (sim_run.sh), or several when --budget chunks it
+// COORD: exit 0 only with the run's completion line. Exit 67 means the run paused at its wall-clock budget with its
+//        state kept in <pj>/data/: resubmitting is how it carries on, so those attempts are counted against --chunks,
+//        not --retries. Any other failure is a real one and gets --retries attempts. Runs still unfinished after
+//        either count go to <batch>_failed.csv, to be submitted again as a batch of their own on a longer queue.
 process SIM {
     tag "${rep}_${sce}"
     queue params.queue
     clusterOptions { lsfOpts() }
-    maxRetries params.retries
-    errorStrategy { task.attempt <= params.retries ? 'retry' : 'ignore' } // given-up runs go to <batch>_failed.csv
+    maxRetries Math.max(params.retries as int, params.chunks as int)
+    errorStrategy { task.exitStatus == 67 ? (task.attempt <= params.chunks ? 'retry' : 'ignore')
+                                          : (task.attempt <= params.retries ? 'retry' : 'ignore') }
 
     input:
     tuple val(rep), val(sce), val(pj), val(stage), val(input), val(ready)
@@ -121,7 +133,7 @@ process SIM {
 
     script:
     """
-    bash ${projectDir}/sim_run.sh ${pj} ${stage} ${rep} ${sce} ${task.attempt} ${input}
+    TPN_BUDGET_MIN=${params.budget} bash ${projectDir}/sim_run.sh ${pj} ${stage} ${rep} ${sce} ${task.attempt} ${input}
     """
 
     stub:
@@ -157,6 +169,7 @@ workflow {
         claims.eachFile { c -> if( live.contains(c.text.trim()) ) { held << c.name.replace('_', ',') } }
     }
     log.info "tpnMassRun: project ${pj}; runs ${rerun}; batch ${batch}; settings ${params.input ?: 'data/input.csv'}; queue ${params.queue}; at most ${params.queueCap} jobs queued"
+    log.info "tpnMassRun: " + (params.budget as int > 0 ? "${params.budget} min per job, a run spread over at most ${params.chunks} jobs" : "one job per run (no --budget)")
     log.info "tpnMassRun: left out: ${done.size()} runs finished before (${ledger}), ${held.size()} runs still running in LSF from before"
 
     def input = file(params.input ?: "${pj}/data/input.csv").toAbsolutePath().normalize()

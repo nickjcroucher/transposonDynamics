@@ -267,8 +267,15 @@ gRc.donor = function(gShare, self){
 }
 
 ##### Save intermediate simulation records #####
+## This is also where a chunked run picks itself up again (simulate.r): on top of the records it keeps gEn, gEn.max
+## and the random number state, which is all the loop needs to carry on from here. rng.state is kept under its own
+## name, not as .Random.seed, so loading the file elsewhere (ana_*.r) never moves another script's random stream.
+## Written as <file>.part and renamed, so a chunk killed mid-write leaves the previous save whole.
 tpnSave = function(fNam, en = parent.frame()){ # records so far, with sim.df as it was at the latest snapshot (sim.df.snap)
-  x = mget(c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.rate", "rec.Fitness"), envir = en)
+  x = mget(c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.rate", "rec.Fitness", "gEn", "gEn.max"), envir = en)
   x$sim.df = get("sim.df.snap", envir = en)
-  save(list = names(x), envir = list2env(x), file = fNam, compress = "xz")
+  x$rng.state = get(".Random.seed", envir = globalenv())
+  tmp = paste0(fNam, ".part")
+  save(list = names(x), envir = list2env(x), file = tmp, compress = "xz")
+  if(!file.rename(tmp, fNam)){stop("Could not move ", tmp, " to ", fNam)}
 }

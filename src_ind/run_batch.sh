@@ -128,8 +128,11 @@ if (( doSim )); then
 
   ##### 1 Quota check #####
   # COORD: the batch holds at most, at once: per queued/running job ~11 files (task folder ~9, claim, staged result),
-  #        plus task folders of jobs ended in the last ~40 min (up to the queue cap again), plus a bundle's worth of
-  #        staged runs, plus 2 files per bundle made. A run's own files stay on its node and arrive inside a tar.
+  #        plus 1 more while that run is paused (its state in data/, tpnMassRun.nf --budget), plus task folders of
+  #        jobs ended in the last ~40 min (up to the queue cap again), plus a bundle's worth of staged runs, plus 2
+  #        files per bundle made. A run's own files stay on its node and arrive inside a tar. The 20 below covers
+  #        all of it. With --budget, mind the space too: a paused run's state is tens of MB, so a full queue of them
+  #        is a few hundred GB (the team's space quota is far larger, but it is not free).
   cap=$(grep -E '^params\.queueCap *=' nextflow.config | grep -oE '[0-9]+' | head -1); cap=${cap:-9999}
   nRun=$(tr -d ' \r' < "$rerun" | cut -d, -f1,2 | grep -E '^[0-9]+,[0-9]+$' | sort -u | wc -l)
   need=$(( cap * 20 + bundle + (nRun / bundle + 1) * 2 + 1000 ))

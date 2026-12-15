@@ -7,7 +7,7 @@
 # out: test report on screen; Rscript exits with status 1 if any test fails or errors
 # arg: none; optional environment switch:
 #      TPN_SKIP_INTEGRATION=true   skip the simulate.r runs (nothing is tested then)
-# date: 20261113, 20261215 (run length when all three hypotheses evolve)
+# date: 20261113, 20261215 (run length when all three hypotheses evolve; chunked runs match uninterrupted ones)
 #
 # GitHub Actions must run this with R 4.5.0 (set r-version: '4.5.0' in the workflow; checked in section 1).
 # data/ is git-ignored, so the script generates the files simulate.r needs there:
@@ -481,4 +481,39 @@ test_that("All three hypotheses evolving: the run uses the longer generation num
   pms <- utils::read.csv(file.path(raw_dir, "input-test.csv"))
   expect_identical(run$state$gEn.max, as.numeric(pms$Value[pms$Type == "evolving hypotheses generation number"]),
                    info = ended(run$state))
+})
+
+# A run stopped at its wall-clock budget and started again must give what one uninterrupted run gives: tpnSave()
+# (func.r) keeps the records, the generation reached and the random number state, and simulate.r rewinds to that
+# save and carries on. TPN_BUDGET_MIN is tiny here, so the run stops at the first save it is allowed to stop at.
+run_chunked <- function(sb, seed, scenario, budget = "0.0001", maxChunk = 20) {
+  out <- file.path(sb$data, sprintf("state-chunk--%s_%s.rds", seed, scenario))
+  state_file <- file.path(sb$code, "..", "data", sprintf("tPn--%s_%s.rda", seed, scenario))
+  unlink(c(out, state_file))
+  args <- c("capture_state.r", "../raw/input-test.csv", "../raw/seed.csv", seed, "../raw/scenario.csv.gz", scenario, out)
+  n <- 0
+  repeat {
+    n <- n + 1
+    log <- withr::with_envvar(
+      c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep), TPN_BUDGET_MIN = budget),
+      withr::with_dir(sb$code, suppressWarnings(
+        system2(file.path(R.home("bin"), "Rscript"), args, stdout = TRUE, stderr = TRUE, timeout = 3600))))
+    if (file.exists(out)) break
+    if (!any(grepl("simulation paused", log, fixed = TRUE))) {
+      stop("chunk ", n, " neither finished nor paused:\n", paste(utils::tail(log, 30), collapse = "\n"), call. = FALSE)
+    }
+    if (n >= maxChunk) stop("scenario ", scenario, " still unfinished after ", n, " chunks", call. = FALSE)
+  }
+  list(state = readRDS(out), chunks = n)
+}
+
+test_that("A run split into chunks gives what one uninterrupted run gives", {
+  skip_integration()
+  whole <- run_case(639672)
+  expect_true(whole$ok, info = whole$tail)
+  if (!whole$ok) return(invisible())
+  sb <- prepare()
+  split <- run_chunked(sb, 1L, 639672)
+  expect_gt(split$chunks, 1)                        # it really did stop and carry on
+  expect_equal(split$state, whole$state)            # same transposons, same stage counts, same ending
 })

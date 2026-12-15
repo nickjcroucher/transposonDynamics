@@ -3,10 +3,14 @@
 # script: simulate.r
 # desc: Discrete-time model for transposon ecology within one genome
 # in: Rscript simulate.r [../custom/loc/input.csv] [../custom/loc/seed.csv] [seed number] [../custom/loc/scenario.csv.gz] [scenario number]
+#     env TPN_BUDGET_MIN: minutes of wall clock for this go, so a long run can cross several short LSF jobs
+#       (0 or unset: the whole run in one go). Out of budget, the run saves, prints "simulation paused" and stops;
+#       start it again the same way and it carries on from that save (src_ind/sim_run.sh does this on the farm).
 # out: NA
 # arg: 5 (optional)
 # date: 20260623, 20261006, 20261215 (rec.rate: the realised jump, copy and gene recombination rates per generation;
-#       host.0$asymmetricRecom: donor choice by segment length; 1000 generations when all three hypotheses evolve)
+#       host.0$asymmetricRecom: donor choice by segment length; 1000 generations when all three hypotheses evolve;
+#       TPN_BUDGET_MIN: pause and resume, so a run can be chunked across short queue jobs)
 
 argv=(commandArgs(T))
 if(length(argv) < 5){argv=c("../raw/input.csv", "../raw/seed.csv", "2", "../raw/scenario.csv.gz", "523031")}
@@ -88,6 +92,27 @@ rm(ini.tPn)
 ##### Wright-Fisher / Neutral model run #####
 gEn = 0; t.ori = Sys.time()
 tpnFile = paste0("../data/tPn--", argv[3], "_", argv[5], ".rda") # intermediate result, written by tpnSave() (func.r)
+
+## Chunked runs (src_ind/sim_run.sh): TPN_BUDGET_MIN minutes of wall clock per go; 0 or unset runs to the end in one.
+## A chunk out of budget saves and stops at a plotEvery generation (below); the next chunk finds that save here,
+## rewinds to the generation it holds - the loop rewrites that record row with the same values - and carries on from
+## the same random stream, so a run split into chunks gives what one uninterrupted run would have given.
+## A finished run is never resumed: its save holds gEn > gEn.max, and a simplified export holds no gEn at all.
+budget = suppressWarnings(as.numeric(Sys.getenv("TPN_BUDGET_MIN", "0")))
+if(length(budget) != 1 || is.na(budget)){budget = 0}
+if(file.exists(tpnFile)){
+  rE = new.env(); load(tpnFile, rE)
+  if(all(c("gEn", "gEn.max", "rng.state", "sim.df") %in% ls(rE)) && rE$gEn.max == gEn.max && rE$gEn <= gEn.max){
+    for(n in c("hOst", "rec.host", "rec.transposon", "rec.offspring", "rec.gRecom", "rec.tpnCount", "rec.rate", "rec.Fitness")){assign(n, get(n, rE))};rm(n)
+    sim.df = rE$sim.df
+    gEn = rE$gEn - 1 # rewind to the snapshot that save holds
+    assign(".Random.seed", rE$rng.state, envir = globalenv())
+    cat(date(),": resuming from generation",gEn,"of",gEn.max,argv[3],"-",argv[5],"\n")
+  }else{cat(date(),": ignoring",tpnFile,"(finished, or written under other settings); starting from generation 0\n")}
+  rm(rE)
+}
+gEn.0 = gEn # where this chunk started: it may not stop before it has got past that, or a budget shorter than one
+            # save interval would pause for ever on the same generation
 repeat{
   eTa(t.ori, gEn + 1, gEn.max + 1, paste("run simulation",argv[3],"-",argv[5]))
   # Population dynamics snapshot
@@ -99,6 +124,11 @@ repeat{
   sim.df.snap = sim.df
   cat(" Analyzing;")
   gEn = gEn + 1; if(gEn %% plotEvery == 0){ tpnSave(tpnFile); if(gEn > 1){source("sim_summary.r")} } # save and plot on the same schedule
+
+  ## Out of wall-clock budget: stop on the save just made, which is where the next chunk picks the run up
+  if(budget > 0 && gEn %% plotEvery == 0 && gEn <= gEn.max && gEn > gEn.0 + 1 && as.numeric(difftime(Sys.time(), t.ori, units = "mins")) >= budget){
+    cat(date(),": simulation paused",argv[3],"-",argv[5],"at generation",gEn,"of",gEn.max,"\n"); quit(save = "no", status = 0)
+  }
 
   if(gEn > gEn.max){ break } # simulation done
 

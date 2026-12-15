@@ -4,10 +4,11 @@
 # desc: set scenario into a csv file
 # in: Rscript setScenario.r
 # out: raw/template-tpn.csv, raw/template-host.csv, raw/scenario.csv (local) and raw/scenario.csv.gz (tracked in git),
-#      and the run lists data/rerun.csv (main batch), data/rerun-evolving.csv (its all-evolving runs) and
-#      data/rerun-xmas.csv (the special batches of src_ind/christmasRun.sh)
+#      and the run lists data/rerun.csv (every run), data/rerun-evolving.csv (its all-evolving runs, 1000
+#      generations), data/rerun-main.csv (all the rest, 200 generations) and data/rerun-xmas.csv (the special
+#      batches of src_ind/christmasRun.sh)
 # arg: 0
-# date: 20260707,20260721,20261215
+# date: 20260707,20260721,20261215 (rerun-main.csv: the main batch without its all-evolving runs)
 
 pRt = 1
 
@@ -99,6 +100,13 @@ if(pRt>0){write.table(unique(res), "../data/rerun.csv", sep = ",", row.names = F
 ##   (ana_contour.r rerun=../data/rerun-evolving.csv).
 evo = sceSet(jp = unique(a$jumpRate), jH = "evolving", cp = unique(a$copyRate), cH = "evolving", rc = unique(a0$recom), cT = unique(a0$cell), eSs = unique(a0$essentialGeneMaxFitness), hAR = c(0, .5, 1), hH = "evolving", aR = unique(a0$asymmetricRecom))
 if(pRt>0){write.table(unique(evo), "../data/rerun-evolving.csv", sep = ",", row.names = F, col.names = F, quote = F)}
+
+## 1b Everything else in data/rerun.csv: 200 generations, so these runs fit a short queue as they are, while the
+##    all-evolving ones above need either a long queue or the chunking of tpnMassRun.nf --budget. Running the two
+##    lists as separate batches (src_ind/christmasRun.sh) is what lets each go to the queue that suits it.
+kEy = function(x){paste(x[,1], x[,2], sep = ",")}
+mAin = unique(res)[!(kEy(unique(res)) %in% kEy(unique(evo))),]
+if(pRt>0){write.table(mAin, "../data/rerun-main.csv", sep = ",", row.names = F, col.names = F, quote = F)}
 
 ## 2 Special batches of src_ind/christmasRun.sh: no gene recombination, across every jump and copy rate, all three
 ##   hypotheses fixed, homologousAutoRecom = 0.5, haploid hosts, every other parameter at its default. The two
