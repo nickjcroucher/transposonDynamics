@@ -661,3 +661,4 @@ Results made with code before these commits differ from current results for the 
 | `1c412f4` | Plots every 5 generations instead of every generation (no change to the simulated dynamics) | Runtime only |
 | `f38052e` | `asymmetricRecom` added to the host template: scenario numbers are renumbered, and `TRUE` makes a longer segment less likely to be donated | All runs; the donor rule itself: haploid `recom > 0` |
 | `f38052e` | 1000 generations instead of 200 when `jumpH1`, `copyH1` and `hAReomH1` all evolve | Those runs |
+| `3f7af98` | A run can stop at a wall-clock budget and carry on in a later job (`TPN_BUDGET_MIN`); the saved state now carries the generation reached and the random number state, so a chunked run reproduces an uninterrupted one exactly | Runtime only, when `--budget` is used |
