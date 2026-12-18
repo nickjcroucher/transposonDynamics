@@ -124,7 +124,8 @@ fi
 
 if (( doSim )); then
   command -v nextflow > /dev/null || { say "nextflow not on PATH (farm copy: /data/pam/installs/packages/nextflow/v25.10.4_nextflow_manual_21_10_2026/nextflow)"; exit 1; }
-  [[ -r $rerun ]] || { say "run list $rerun not found"; exit 1; }
+  [[ -r $rerun ]] || { say "run list $rerun not found. Run lists in $pj/data: $(cd "$pj/data" && ls rerun*.csv 2>/dev/null | tr '\n' ' ')"
+                       say "the study's batches (rerun-xmas/main/evolving.csv) are run by christmasRun.sh, e.g. bash christmasRun.sh --only main --no-prep"; exit 1; }
 
   ##### 1 Quota check #####
   # COORD: the batch holds at most, at once: per queued/running job ~11 files (task folder ~9, claim, staged result),

@@ -4,6 +4,8 @@
 // desc: farm22 LSF driver for the simulation batch in data/rerun.csv: one LSF job per run (runs last from minutes to
 //       ~4 days), at most executor.queueSize jobs queued at once (nextflow.config), inside the team377f lustre file
 //       quota (5.3M files shared by the team):
+//         - runs enter the pipeline through a gate: at most --inflight at once, so Nextflow never holds more task
+//           folders than that (it otherwise makes one per line of the run list at start; see `gate` below)
 //         - each run works on its node's local disk and leaves 1 file in <stage> when it ends (sim_run.sh)
 //         - run_batch.sh calls pack_runs.sh every few minutes: staged runs -> bundles of 2000 (2 files), finished runs
 //           -> <sum>/done.csv, ended Nextflow task folders removed
@@ -32,15 +34,32 @@
 //                            so a short queue with many free slots can run it: set it below the queue's run limit.
 //              --chunks 50   with --budget, the most jobs one run may be spread over
 //              --retries 2   extra attempts for a run that ends without its completion line
+//              --inflight <queueCap + 500>   runs in the pipeline at once (each holds a task folder of ~9 files)
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
 // out: <stage>/<rep>_<sce>-<LSF job>.tar per ended attempt (then packed by pack_runs.sh into <arc>/ and <sum>/)
 //      data/<batch>_failed.csv  runs that ended without a completion line after every attempt, in rerun.csv format
 //      <pj>/nf-work  Nextflow task folders (~9 files per job), removed by pack_runs.sh soon after each job ends
 // arg: 0 (options above are optional)
 // date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table;
-//       --budget / --chunks: a run longer than the queue's limit is spread over several jobs)
+//       --budget / --chunks: a run longer than the queue's limit is spread over several jobs),
+//       20261216 (run gate / --inflight: the main batch filled the file quota with task folders made ahead of time)
 
 nextflow.enable.dsl = 2
+
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ConcurrentHashMap
+import groovyx.gpars.dataflow.DataflowQueue
+
+// COORD: the run gate. Nextflow makes a task folder for every run it has read from the run list at once, whatever
+//        executor.queueSize says (on 20261216 the 1.32M-run main batch made ~673k empty folders in 18 min and filled
+//        the team quota). So runs are let into the pipeline one by one: a run takes a slot when it enters and gives
+//        it back only when it has ended for good (finished, or given up after its retries / chunks). At most
+//        --inflight runs, and so about that many task folders, exist at any moment.
+//        (binding variables, not def, made here and never reassigned in the workflow: the errorStrategy closure of
+//         SIM and release() must see the same objects)
+gate  = new Semaphore((params.inflight ?: ((params.queueCap ?: 9999) as int) + 500) as int) // slots = --inflight
+freed = ConcurrentHashMap.newKeySet()          // runs that gave their slot back (once per run, however often asked)
+def release(String k) { if( freed.add(k) ) { gate.release() } }
 
 params.pj       = "${projectDir}/.."          // project folder (holds src/, data/, raw/, work/)
 params.rerun    = null                        // default: <pj>/data/rerun.csv
@@ -58,6 +77,7 @@ params.retries  = 2
 params.budget   = 0                           // minutes of wall clock per job; 0 = each run in one job (see --chunks)
 params.chunks   = 50                          // with --budget, the most jobs one run may be spread over
 params.exclude  = ''
+params.inflight = null                        // runs in the pipeline at once (run gate); default params.queueCap + 500
 params.apptainer = '/software/isg/private/wrappers/apptainer/1.4.0'
 params.nfConfig = false                       // set to true by src_ind/nextflow.config (checked)
 
@@ -122,8 +142,12 @@ process SIM {
     queue params.queue
     clusterOptions { lsfOpts() }
     maxRetries Math.max(params.retries as int, params.chunks as int)
-    errorStrategy { task.exitStatus == 67 ? (task.attempt <= params.chunks ? 'retry' : 'ignore')
-                                          : (task.attempt <= params.retries ? 'retry' : 'ignore') }
+    errorStrategy {
+        def s = task.exitStatus == 67 ? (task.attempt <= params.chunks ? 'retry' : 'ignore')
+                                      : (task.attempt <= params.retries ? 'retry' : 'ignore')
+        if( s == 'ignore' ) { release("${rep},${sce}".toString()) } // COORD: given up: its gate slot goes to the next run
+        s
+    }
 
     input:
     tuple val(rep), val(sce), val(pj), val(stage), val(input), val(ready)
@@ -166,7 +190,12 @@ workflow {
     def held = [] as Set
     def claims = file("${stage}/claims")
     if( claims.exists() ) {
-        claims.eachFile { c -> if( live.contains(c.text.trim()) ) { held << c.name.replace('_', ',') } }
+        // COORD: a job can end and remove its claim between the listing and the read: such a run is no longer held
+        claims.eachFile { c ->
+            def j = null
+            try { j = c.text.trim() } catch( java.nio.file.NoSuchFileException e ) { }
+            if( j && live.contains(j) ) { held << c.name.replace('_', ',') }
+        }
     }
     log.info "tpnMassRun: project ${pj}; runs ${rerun}; batch ${batch}; settings ${params.input ?: 'data/input.csv'}; queue ${params.queue}; at most ${params.queueCap} jobs queued"
     log.info "tpnMassRun: " + (params.budget as int > 0 ? "${params.budget} min per job, a run spread over at most ${params.chunks} jobs" : "one job per run (no --budget)")
@@ -175,11 +204,18 @@ workflow {
     def input = file(params.input ?: "${pj}/data/input.csv").toAbsolutePath().normalize()
     if( !input.exists() ) { error "Simulation settings not found: ${input}" }
     ready = SETUP([pj, input])
-    runs = Channel.fromPath(rerun)
-        .splitText()
-        .map { key(it.toString()) }
-        .filter { it && !done.contains(it) && !held.contains(it) }
-        .unique()
+    // COORD: the run list is read here (1.3M lines is ~100 MB of heap) and fed through the gate by a thread of its
+    //        own, which waits for a free slot before each run; see `gate` at the top
+    def todo = new LinkedHashSet<String>()
+    rerun.eachLine { l -> def k = key(l); if( k && !done.contains(k) && !held.contains(k) ) { todo << k } }
+    def cap = gate.availablePermits()
+    log.info "tpnMassRun: ${todo.size()} runs to do; at most ${cap} in the pipeline at once (run gate, --inflight)"
+    def feed = new DataflowQueue()
+    Thread.startDaemon('tpnMassRun-gate') {
+        todo.each { gate.acquire(); feed << it }
+        feed << Channel.STOP
+    }
+    runs = feed
         .map { it.tokenize(',').collect { v -> v as int } }
         .combine(ready)
         .map { rep, sce, ok -> [rep, sce, pj.toString(), stage.toString(), input.toString(), ok] }
@@ -191,7 +227,7 @@ workflow {
     //        written only when the pipeline ends cleanly (an aborted or stopped run would list every run not yet done)
     def now = [] as Set
     def wf = workflow                          // inside the handler below, `workflow` is not the run's metadata
-    ok.subscribe { now << it }
+    ok.subscribe { now << it; release(it.toString()) } // COORD: finished: its gate slot goes to the next run
     workflow.onComplete {
         if( !wf.success ) { return }
         def fin = now + done + held
