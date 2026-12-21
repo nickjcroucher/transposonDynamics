@@ -1,7 +1,7 @@
 #!/bin/env bash
 # author: ph-u (drafted with Claude)
 # script: ana_weekly.sh
-# desc: farm22 LSF job that maps the model space every Monday at 12:00 while the batches of christmasRun.sh are still
+# desc: farm22 LSF job that maps the model space every Monday at 09:00 while the batches of christmasRun.sh are still
 #       running, so the picture so far can be reviewed without stopping anything. Each run books the next Monday
 #       first, then submits one ana_contour.sh job per batch that has summaries by then (christmasRun.sh --maps-only
 #       --no-wait, so the maps run side by side and this job is over in seconds).
@@ -17,7 +17,7 @@
 # out: res/ana_contour--<date>-<batch>.{html,pdf,_cells.csv,_runs.csv}, one set per batch per week
 #      log: work/ana_weekly-<job>.{o,e}; the maps themselves log to work/ana_contour-<job>.{o,e}
 # arg: 0
-# date: 20261215
+# date: 20261215, 20261221 (09:00 instead of 12:00)
 
 #BSUB -q normal
 #BSUB -G ph17g
@@ -46,9 +46,9 @@ for b in $bAtch; do [[ -f $pj/data/sum/$b/.batch_complete ]] || lEft="$lEft $b";
 
 ##### Book the next Monday, before mapping, so a map that fails never breaks the chain #####
 if [[ -n $lEft ]]; then
-  # today if it is Monday before noon, else the coming Monday; LSF -b takes year:month:day:hour:minute
-  if [[ $(date +%u) -eq 1 && 10#$(date +%H%M) -lt 1200 ]]; then wHen="today"; else wHen="next monday"; fi
-  if nXt=$(date -d "$wHen 12:00" +%Y:%m:%d:%H:%M 2> /dev/null); then
+  # today if it is Monday before 09:00, else the coming Monday; LSF -b takes year:month:day:hour:minute
+  if [[ $(date +%u) -eq 1 && 10#$(date +%H%M) -lt 900 ]]; then wHen="today"; else wHen="next monday"; fi
+  if nXt=$(date -d "$wHen 09:00" +%Y:%m:%d:%H:%M 2> /dev/null); then
     if AW_DIR=$src AW_BATCH="$bAtch" bsub -b "$nXt" < "$src/ana_weekly.sh"; then
       say "next maps booked for $nXt; still running:$lEft"
     else

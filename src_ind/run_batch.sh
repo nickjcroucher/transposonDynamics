@@ -14,7 +14,7 @@
 #                         bsub -K < ana_contour.sh (reads data/sum/, waits for it)
 #       Safe to rerun at any point (driver job ended, host rebooted, quota pause, Ctrl-C): finished runs (done.csv) and
 #       runs still running in LSF are not submitted again, and a finished batch goes straight to step 3.
-#       Signals: USR2 (sent by LSF 2 h before the driver job's run limit) hand over: pause, then submit RB_JOBFILE again
+#       Signals: URG (sent by LSF 2 h before the driver job's run limit) hand over: pause, then submit RB_JOBFILE again
 #                USR1 pause: no new submissions, pending simulation jobs cancelled, running ones finish (packed by the
 #                     next run of this script); Nextflow is stopped hard, because its clean stop cancels running jobs
 #                INT / TERM full stop: Nextflow cancels its queued and running jobs
@@ -39,7 +39,7 @@
 #      exit 0 done or handed over; 1 bad option, another copy running, quota too tight, paused or packing failed;
 #      130 interrupted; other: Nextflow's exit code
 # arg: 0 (options above are optional)
-# date: 20261214, 20261215
+# date: 20261214, 20261215, 20261221 (pause / hand-over signals no longer kill tee and Nextflow; hand-over on URG)
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1 # COORD: Nextflow reads src_ind/nextflow.config only when started from src_ind/
@@ -63,7 +63,11 @@ done
 nfArgs=("$@") # COORD: passed unchanged to tpnMassRun.nf
 mkdir -p ../work
 lg=../work/run_batch-$(date +%Y%m%d).log
-exec > >(tee -a "$lg") 2>&1 # COORD: everything shown in tmux / the LSF job log is also kept in the log
+# COORD: bkill -s USR1 (pause) and LSF's run-limit warning go to EVERY process of the driver job, not only to this script. Programs
+#        it starts are therefore shielded (USR1/USR2 ignored, which they inherit and keep); only this script acts on
+#        them (traps below). Without it, on 20261221 a pause killed tee, then this script on its next log line (SIGPIPE).
+shield(){ ( trap '' USR1 USR2; exec "$@" ); }
+exec > >(trap '' USR1 USR2; exec tee -a "$lg") 2>&1 # COORD: everything shown in tmux / the LSF job log is also kept in the log
 say(){ echo "$(date '+%F %T') run_batch: $*"; }
 # COORD: one coordinator per project: two would submit the same runs twice. A new driver submitted on hand-over waits
 #        (--lock-wait) for the old one to finish its last packing round.
@@ -87,7 +91,7 @@ heldRuns(){ # runs claimed by an LSF job that has not ended (sim_run.sh claims);
   echo $n
 }
 pack(){ # COORD: one packing round (pack_runs.sh); "final" also packs a part bundle and every ended task folder
-  bash pack_runs.sh "$stage" "$sum" "$arc" "$bundle" "$pj/nf-work" "$([[ ${1:-} == final ]] && echo 0 || echo 30)" "${1:-}" ||
+  shield bash pack_runs.sh "$stage" "$sum" "$arc" "$bundle" "$pj/nf-work" "$([[ ${1:-} == final ]] && echo 0 || echo 30)" "${1:-}" ||
     { say "pack_runs.sh failed (see above); staged runs are kept, fix and rerun this command"; return 1; }
 }
 phase=start; nf=
@@ -99,8 +103,8 @@ pause(){ # COORD: stop submitting, keep running simulations (they hold claims; t
   say "$(heldRuns) simulation jobs still running; they finish on their own"
   pack
 }
-handOver(){ # COORD: LSF sends USR2 2 h before the driver job's run limit (run_batch.bsub: -wa USR2 -wt 120)
-  say "LSF run limit near (USR2)"
+handOver(){ # COORD: LSF sends URG 2 h before the driver job's run limit (run_batch.bsub: -wa URG -wt 120)
+  say "LSF run limit near (URG)"
   if [[ $phase == contour ]]; then say "ana_contour.sh is already submitted; it runs on as its own job"; return; fi
   pause
   if [[ -n ${RB_JOBFILE:-} ]]; then
@@ -109,7 +113,7 @@ handOver(){ # COORD: LSF sends USR2 2 h before the driver job's run limit (run_b
   else say "not an LSF driver job: rerun this command to carry on"; fi
   exit 0
 }
-trap handOver USR2
+trap handOver URG USR2 # COORD: USR2 too, for a driver submitted before 20261221 (-wa USR2)
 trap '[[ $phase == contour ]] && { say "ana_contour.sh is already submitted; it runs on as its own job"; } || { say "paused (USR1)"; pause; exit 1; }' USR1
 
 ##### 0 Which batch, and has it finished before #####
@@ -152,7 +156,8 @@ if (( doSim )); then
   #        cancels its queued and running LSF jobs; USR1 / USR2 / the quota pause keep running jobs (pause above).
   export NXF_OPTS=${NXF_OPTS:-'-Xms1g -Xmx6g'}
   trap '' HUP
-  nextflow run tpnMassRun.nf -resume -ansi-log false "${nfArgs[@]}" &
+  ( trap '' USR1 USR2; exec nextflow run tpnMassRun.nf -resume -ansi-log false "${nfArgs[@]}" ) & # COORD: shielded as
+  #        shield() does, written out so that $! is Nextflow itself (exec), which pause() kills
   nf=$!; phase=sim
   trap 'say "interrupted: stopping Nextflow (rerun this command to carry on)"; kill -TERM $nf 2>/dev/null; wait $nf; pack; exit 130' INT TERM
   while kill -0 $nf 2>/dev/null; do
@@ -194,9 +199,12 @@ fi
 if (( doCon )); then
   phase=contour
   say "submitting ana_contour.sh and waiting for it (bsub -K): sums=$sum rerun=$rerun tag=$batch"
-  # COORD: LSF options given here, as in ana_contour.sh's header (they win over the file's own, whatever their form)
+  # COORD: LSF options given here, as in ana_contour.sh's header (they win over the file's own, whatever their form).
+  #        The normal queue, as in that header; its -W / -wa / -wt are not repeated here, so the file's own apply and
+  #        a map that outgrows 12 h hands over to a new job. -K then returns when THIS job ends, so a hand-over reads
+  #        here as a finished map while the next job carries on by itself (bjobs -J anaContour).
   ANA_OPT="sums=$sum rerun=$rerun tag=$batch ${ANA_OPT:-}" \
-  bsub -K -q week -G ph17g -n 4 -M 96000 -R "select[mem>96000] rusage[mem=96000] span[hosts=1]" -J anaContour \
+  shield bsub -K -q normal -G ph17g -n 4 -M 96000 -R "select[mem>96000] rusage[mem=96000] span[hosts=1]" -J anaContour \
     -o ../work/ana_contour-%J.o -e ../work/ana_contour-%J.e < ana_contour.sh; rc=$?
   say "ana_contour.sh finished (exit $rc); outputs in $pj/res, log in $pj/work/ana_contour-<job>.{o,e}"
   exit $rc

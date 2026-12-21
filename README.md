@@ -61,7 +61,9 @@ For large batches, use `src_ind/run_batch.sh`. It keeps the batch inside the tea
 
 **Restarts.** Run the same command again at any point (driver job ended, host rebooted, quota pause, Ctrl-C). Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3. Only one coordinator runs at a time (lock file `work/.run_batch.lock`).
 
-Usually `run_batch.sh` is left to LSF, as the driver job `run_batch.bsub` (basement queue, 30-day limit). Two hours before that limit LSF warns the job (`USR2`): it stops submitting, leaves the running simulations to finish, and submits itself again, so a batch of any length carries on without anyone watching.
+Usually `run_batch.sh` is left to LSF, as the driver job `run_batch.bsub` (basement queue, 30-day limit). Two hours before that limit LSF warns the job (`URG`): it stops submitting, leaves the running simulations to finish, and submits itself again, so a batch of any length carries on without anyone watching.
+
+The warning is `URG` rather than `USR2` because LSF signals **every** process of the job, not just the script: Nextflow's Java crashes on an outside `USR2`, which is its own suspend signal. `URG` does nothing to a process that has not asked for it. For the same reason `run_batch.sh` shields what it starts (`tee`, Nextflow, `pack_runs.sh`, `bsub`) from `USR1`/`USR2`, so a pause reaches only the script — before that, a pause killed `tee` and then the script itself on its next log line.
 
 ```bash
 cd src_ind && bsub < run_batch.bsub                      # whole batch, then ana_contour.sh
@@ -133,9 +135,23 @@ The two usable queues are very unlike each other (`bqueues -l normal week`):
 
 A 200-generation run fits 12 h comfortably — of 5,639 measured runs, 99.5% finished inside it and the longest took 27.6 h — so step 3 needs nothing special. A 1000-generation run does not, so step 4 is chunked: `tpnMassRun.nf --budget` gives each job that many minutes, and when the budget runs out `simulate.r` stops at its next save and prints `simulation paused`. `sim_run.sh` leaves the state in `data/tPn--<rep>_<sce>.rda` and exits 67, which Nextflow answers by submitting the run again; the next job loads that state and carries on. Because `tpnSave()` keeps the generation reached and the random number state along with the records, a chunked run gives exactly what one uninterrupted run gives — `test_simulation.r` checks that. `--chunks` caps how many jobs one run may be spread over; a run that is still unfinished then goes to `data/<batch>_failed.csv` for step 5.
 
+A run that LSF kills at the queue's run limit is not retried: `tpnMassRun.nf --limitExit '130,140'` (the exit codes seen on farm22 for `SIGINT` and `SIGUSR2`) sends it straight to `data/<batch>_failed.csv`, because another attempt on the same queue would be killed at the same point. Pass `--limitExit ''` to retry them like any other failure.
+
 Step 5 is chunked too, with `--long-budget` just under `week`'s 7-day limit, so no run is long enough to defeat the pipeline: one that needs more than one go there simply takes another. For the very worst runs, `--long-queue basement` gives 30 days a chunk on the same hosts.
 
 A paused run costs one lustre file and tens of MB until it finishes, which the quota check in `run_batch.sh` already allows for.
+
+#### Everything on the normal queue (`prioRun.sh`)
+
+When `week`, `basement` and `long` are all full — as on 21 Dec 2026 — nothing can be booked for days at a time, and the pipeline would simply wait. `src_ind/prioRun.sh` runs the batches that matter most on the `normal` queue alone: `xmas1`, then `xmas2`, then `evolving`, each to the end.
+
+```bash
+cd /lustre/scratch125/pam/teams/team377/ph17/pj02/src_ind && bsub < prioRun.sh
+tail -f ../work/prioRun-$(date +%Y%m%d).log   # follow it      bjobs -J pj02prio   # what runs
+bkill -s USR1 -J pj02prio                     # pause: running simulations finish; bsub < prioRun.sh carries on
+```
+
+Per batch it writes the runs not finished yet (the run list minus `data/sum/<batch>/done.csv`) to that batch's own list and gives them to `run_batch.sh` chunked, `--budget 600` of a 12 h job, so a run that outlasts the job saves and carries on in the next one. Stragglers get the same treatment rather than the long queue: each pass lists what is still unfinished and resumes it (`--budget 480`), and a run killed at the run limit is retried from its save instead of given up. A batch is abandoned only after two passes in a row finish no further run, and its remainder goes to `data/<batch>_unfinished.csv`. The job itself holds the 12 h limit the same way everything else here does: LSF warns it (`URG`) two hours before, `run_batch.sh` stops submitting and lets running simulations finish, and `prioRun.sh` submits itself again.
 
 #### Weekly maps while the batch runs (`ana_weekly.sh`)
 
@@ -143,7 +159,7 @@ A paused run costs one lustre file and tens of MB until it finishes, which the q
 cd src_ind && bsub < ana_weekly.sh
 ```
 
-`src_ind/ana_weekly.sh` maps the model space every Monday at 12:00 for as long as any batch is still running, so the picture so far can be reviewed without stopping anything. Each run books the next Monday first (`bsub -b`, so LSF holds one job as `PEND` until then), then submits one `ana_contour.sh` job per batch that has summaries by then (`christmasRun.sh --maps-only --no-wait`, so the maps run side by side and the weekly job itself is over in seconds). Once every batch is marked finished it submits one last round and books nothing more, so the chain ends with the final maps.
+`src_ind/ana_weekly.sh` maps the model space every Monday at 09:00 for as long as any batch is still running, so the picture so far can be reviewed without stopping anything. Each run books the next Monday first (`bsub -b`, so LSF holds one job as `PEND` until then), then submits one `ana_contour.sh` job per batch that has summaries by then (`christmasRun.sh --maps-only --no-wait`, so the maps run side by side and the weekly job itself is over in seconds). Once every batch is marked finished it submits one last round and books nothing more, so the chain ends with the final maps.
 
 `bjobs -J pj02weekly` shows what is booked; `bkill -J pj02weekly` stops the weekly maps without touching anything already submitted. `AW_BATCH` sets which batches to watch.
 
@@ -162,9 +178,10 @@ project/
 │   └── sangerHPC_child.sh              [sim] one array task
 ├── src_ind/
 │   ├── christmasRun.sh                 [sim, ana] every batch in turn (special batches, then the main one) and a map per batch
-│   ├── ana_weekly.sh                    [ana] LSF job: maps every batch each Monday 12:00 while the batches run
+│   ├── ana_weekly.sh                    [ana] LSF job: maps every batch each Monday 09:00 while the batches run
 │   ├── run_batch.sh                    [sim, ana] large batches: quota check, tpnMassRun.nf + pack_runs.sh, then ana_contour.sh
 │   ├── run_batch.bsub                  [sim, ana] LSF driver job for run_batch.sh: bsub < run_batch.bsub
+│   ├── prioRun.sh                      [sim] LSF driver job: xmas1, xmas2 then evolving to the end, normal queue only
 │   ├── tpnMassRun.nf, nextflow.config  [sim] Nextflow driver: one LSF job per run, at most 9,999 queued
 │   ├── sim_run.sh, ana_condense.r      [sim] one run on node-local disk, staged as 1 file with its summary
 │   ├── pack_runs.sh, ana_bundle.r      [sim] staged runs -> bundles (tar + merged summary), done.csv
@@ -412,11 +429,15 @@ The total is shown on a linear scale by default (`logTotal=TRUE` switches to log
 
 Plotly can't draw a 3D surface through missing points. So when some x-y-z combinations have no finished runs yet, they're filled with the mean of their neighbours for the surfaces only, and the page says how many. The markers and hover values always show the real data.
 
-On farm22 (week queue, 4 cores, 96 GB; it reads the bundle summaries in `data/sum/`, `sums=../data/sum`), from `src_ind/`. `run_batch.sh` submits it itself after the simulations; by hand it maps the runs packed so far:
+On farm22 (normal queue, 4 cores, 96 GB; it reads the bundle summaries in `data/sum/`, `sums=../data/sum`), from `src_ind/`. `run_batch.sh` submits it itself after the simulations; by hand it maps the runs packed so far:
 
 ```bash
 bsub < ana_contour.sh
 ```
+
+**The map hands over rather than booking a week.** It runs on the normal queue, which gives 12 h on any standard host with no cap on how many jobs the farm takes; the week queue's 7 d come with the basement hosts and a 3000-job cap, which is kept for the simulation stragglers. A map that needs more than 12 h is not lost: LSF warns the job 20 min before the limit (`-wa URG -wt 20`), `ana_contour.sh` stops the map and submits itself again, and the new job carries on. `URG` for the same reason as the simulation driver, measured on 21 Dec 2026: R installs its own `USR1`/`USR2` handlers at startup and quits on either, whatever the shell that started it ignores, so a job warned by `USR2` would stop the map wherever it happened to be rather than where the script decides. R carries on through `URG`. What carries over is a checkpoint, `res/.ana_contour[-<tag>]_state.rds`, holding the summaries once read and averaged over replicates — the long part of the job — so the next one goes straight to drawing. It is deleted as soon as the maps are written, and ignored if the run list or the summaries have changed since, so a later map never quietly reuses a stale average.
+
+The chain stops after `ANA_MAX` jobs (5 by default, `ANA_MAX=8 bsub < ana_contour.sh`) rather than resubmitting for ever. Hitting that limit means even reading the summaries does not fit in 12 h; map one batch at a time (`ANA_OPT="sums=../data/sum/<batch> rerun=../data/<list> tag=<batch>"`) or drop the rate trace with `rates=FALSE`. Follow a chain with `bjobs -J anaContour`, stop it with `bkill -J anaContour`. Note that `run_batch.sh` waits on the map with `bsub -K`, so a hand-over reads there as a finished map while the next job carries on by itself.
 
 Or directly, with optional `key=value` settings:
 
@@ -438,6 +459,7 @@ Rscript ana_contour.r step=10 cores=4
 | `logTotal` | `FALSE` | Show the raw (linear) total; `TRUE` for log10(total + 1) |
 | `flip` | `FALSE` | `TRUE` starts with the total on the colour scale and the transposon-free share on the contour lines or marker size |
 | `rates` | `TRUE` | `FALSE` leaves the realised-rate trace out; its per-cell means and SDs are the bulkiest part of the page |
+| `resume` | `TRUE` | Keep the checkpoint described above, so a job that runs out of time hands the plots to the next one. `FALSE` neither writes nor reads it |
 | `cores` | `$LSB_DJOB_NUMPROC`, else 1 | Parallel workers for reading files |
 
 Outputs, in `res/`:

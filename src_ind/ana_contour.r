@@ -38,6 +38,10 @@
 #                               contour lines / marker size (the page's "flip" switch does the same)
 #       rates=TRUE              FALSE leaves the realised-rate trace out (its per-cell means and SDs are the bulkiest
 #                               part of the page; worth turning off for batches with very many parameter combinations)
+#       resume=TRUE             keep a checkpoint of the summaries once read and averaged (<out>/.ana_contour[-<tag>]
+#                               _state.rds), so a job that runs out of time on the normal queue hands the plots to the
+#                               next one (ana_contour.sh). It is removed when the maps are written, and ignored once
+#                               the run list or the summaries have changed. FALSE neither writes nor reads it
 #       cores=$LSB_DJOB_NUMPROC parallel workers for reading files (1 if unset)
 # out: (<date> is followed by -<tag> when tag= is given)
 #      <out>/ana_contour--<date>.html       standalone interactive plot (plotly.js embedded; email/Slack-ready)
@@ -58,7 +62,7 @@
 
 ##### Settings #####
 opt = list(data = "../data", rerun = NA, raw = "../raw", sif = "../src/transposondynamics_latest.sif", logs = "../work", sums = NA, out = "../res", tag = "",
-           step = "5", logTotal = "FALSE", flip = "FALSE", rates = "TRUE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
+           step = "5", logTotal = "FALSE", flip = "FALSE", rates = "TRUE", resume = "TRUE", cores = Sys.getenv("LSB_DJOB_NUMPROC", "1"))
 for(a in commandArgs(TRUE)){
   kv = strsplit(a, "=", fixed = TRUE)[[1]]
   if(length(kv) < 2 || !(kv[1] %in% names(opt))){stop("Unknown argument '", a, "'. Use key=value with keys: ", paste(names(opt), collapse = ", "))}
@@ -67,7 +71,7 @@ for(a in commandArgs(TRUE)){
 if(is.na(opt$rerun)){opt$rerun = file.path(opt$data, "rerun.csv")}
 if(identical(opt$sums, "")){opt$sums = NA}
 opt$step = max(1, as.integer(opt$step)); opt$cores = max(1, as.integer(opt$cores))
-for(b in c("logTotal", "flip", "rates")){opt[[b]] = as.logical(opt[[b]]); if(is.na(opt[[b]])){stop(b, "= needs TRUE or FALSE")}};rm(b)
+for(b in c("logTotal", "flip", "rates", "resume")){opt[[b]] = as.logical(opt[[b]]); if(is.na(opt[[b]])){stop(b, "= needs TRUE or FALSE")}};rm(b)
 
 for(p in c("lattice", "plotly", "jsonlite", "parallel")){
   if(!requireNamespace(p, quietly = TRUE)){stop("R package '", p, "' is missing: install.packages(\"", p, "\")")}
@@ -78,6 +82,38 @@ dir.create(opt$out, showWarnings = FALSE, recursive = TRUE)
 oUt = file.path(opt$out, paste0("ana_contour--", format(Sys.Date(), "%Y%m%d"), ifelse(nzchar(opt$tag), paste0("-", opt$tag), "")))
 cat(date(), ": settings", paste(names(opt), unlist(opt), sep = "=", collapse = "; "), "\n")
 
+## Axis scale of a parameter's grid: a log axis when its positive values span orders of magnitude, with 0 one step
+## below the smallest positive value. axPos() below places the grid this way, and the rate trace follows it.
+axLo = function(v){p = v[v > 0]; if(length(p)) floor(log10(min(p))) - 1 else 0}
+axLg = function(v){p = v[v > 0]; is.numeric(v) && all(v >= 0) && length(p) > 1 && max(p) / min(p) >= 100}
+
+##### Checkpoint: the long part of the job, saved once, so a job that runs out of time hands the rest to the next #####
+## COORD: ana_contour.sh runs on the normal queue (12 h) and resubmits itself when LSF warns it (USR2, 20 min before
+##        the limit). Reading the summaries and averaging them over replicates is the long part; once it is done it is
+##        saved here, so the next job goes straight to the plots. The file is removed as soon as the maps are written,
+##        and it is ignored when the run list or the summaries have changed since, so a later map never quietly
+##        reuses a stale average. resume=FALSE skips it in both directions.
+ckFile = file.path(opt$out, paste0(".ana_contour", ifelse(nzchar(opt$tag), paste0("-", opt$tag), ""), "_state.rds"))
+ckKey = function(){ # what the summaries and the run list looked like when the checkpoint was written
+  f = if(is.na(opt$sums)){list.files(opt$data, pattern = "^ana--.*\\.rda$", full.names = TRUE)
+      }else{list.files(opt$sums, pattern = "\\.rds$", recursive = TRUE, full.names = TRUE)}
+  i = file.info(f)
+  list(opt = opt[c("data", "rerun", "raw", "logs", "sums", "step", "rates")], rerun = unname(tools::md5sum(opt$rerun)),
+       n = length(f), bytes = sum(i$size), last = if(nrow(i) > 0){as.numeric(max(i$mtime))}else{0})
+}
+ckVar = c("runs", "use", "G", "gens", "cells", "nRun", "nOk", "mTot", "mFre", "rAte", "nHost", "long", "oUt", "pAr", "pLab")
+rSm = FALSE
+if(opt$resume && file.exists(ckFile)){
+  s = tryCatch(readRDS(ckFile), error = function(e){NULL})
+  if(is.list(s) && identical(s$key, ckKey()) && all(ckVar %in% names(s$d))){
+    list2env(s$d, envir = globalenv()); rSm = TRUE # oUt comes back too, so the maps keep the first job's date and tag
+    cat(date(), ": carrying on from", ckFile, ": summaries already read and averaged, writing the maps\n")
+  }else{
+    cat(date(), ": the checkpoint", ckFile, "is not for these summaries; reading them again\n"); unlink(ckFile)
+  }
+}
+
+if(!rSm){ ##### ----- read and average: everything down to the end of section 4 is what the checkpoint replaces -----
 ##### 1 Runs and their parameters #####
 runs = unique(read.csv(opt$rerun, header = FALSE, col.names = c("rep", "sce")))
 f0 = list.files(opt$raw, full.names = TRUE)
@@ -277,11 +313,6 @@ mTot[nOk == 0] = NA; mFre[nOk == 0] = NA
 nRun = nRun[row.names(nOk)]
 cells = u[match(row.names(nOk), key), c(pAr, "group")]; row.names(cells) = NULL
 
-## Axis scale of a parameter's grid: a log axis when its positive values span orders of magnitude, with 0 one step
-## below the smallest positive value. axPos() below places the grid this way, and the rate trace follows it.
-axLo = function(v){p = v[v > 0]; if(length(p)) floor(log10(min(p))) - 1 else 0}
-axLg = function(v){p = v[v > 0]; is.numeric(v) && all(v >= 0) && length(p) > 1 && max(p) / min(p) >= 100}
-
 ## Realised-rate mean per parameter combination and generation, taken on the scale of that parameter's own axis: on a
 ## log axis (every rate grid spanning orders of magnitude) the logs are averaged, so the trace carries a geometric
 ## mean and its confidence region is symmetric where it is drawn, matching the axis instead of fighting it.
@@ -327,6 +358,12 @@ long = do.call(rbind, lapply(gens, function(g){
              finishedRuns = nRun, hostEliminatedRuns = nRun - nOk[, g + 1])
 }))
 write.csv(long[, names(long) != "group"], paste0(oUt, "_cells.csv"), row.names = FALSE)
+
+if(opt$resume){ # COORD: written after _cells.csv, so a checkpoint always has its csv beside it
+  saveRDS(list(key = ckKey(), d = mget(ckVar, envir = globalenv())), ckFile)
+  cat(date(), ": checkpoint saved:", ckFile, "\n")
+}
+} ##### ----- end of the part the checkpoint replaces -----
 
 ## Axis positions: log10 of the value, with 0 one step below the smallest positive value (axLo(), above)
 axPos = function(v){lo = axLo(v); ifelse(v > 0, log10(v), lo)}
@@ -825,4 +862,5 @@ function draw() {
 syncFixed(); draw();',
 '</script></body></html>')
 writeLines(hTml, paste0(oUt, ".html"))
+if(opt$resume && file.exists(ckFile)){unlink(ckFile)} # the maps are written: nothing left to carry on from
 cat(date(), ": done:", paste0(oUt, c(".html", ".pdf", "_cells.csv", "_runs.csv"), collapse = ", "), "\n")

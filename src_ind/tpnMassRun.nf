@@ -34,6 +34,9 @@
 //                            so a short queue with many free slots can run it: set it below the queue's run limit.
 //              --chunks 50   with --budget, the most jobs one run may be spread over
 //              --retries 2   extra attempts for a run that ends without its completion line
+//              --limitExit '130,140'   exit codes of a job LSF killed at the queue's run limit (seen on farm22:
+//                            130 SIGINT, 140 SIGUSR2): no retry, the run goes straight to <batch>_failed.csv
+//                            (the stragglers step of christmasRun.sh); '' retries them like any failure
 //              --inflight <queueCap + 500>   runs in the pipeline at once (each holds a task folder of ~9 files)
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
 // out: <stage>/<rep>_<sce>-<LSF job>.tar per ended attempt (then packed by pack_runs.sh into <arc>/ and <sum>/)
@@ -42,7 +45,8 @@
 // arg: 0 (options above are optional)
 // date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table;
 //       --budget / --chunks: a run longer than the queue's limit is spread over several jobs),
-//       20261216 (run gate / --inflight: the main batch filled the file quota with task folders made ahead of time)
+//       20261216 (run gate / --inflight: the main batch filled the file quota with task folders made ahead of time),
+//       20261221 (--limitExit: runs killed at the run limit are not retried)
 
 nextflow.enable.dsl = 2
 
@@ -77,6 +81,7 @@ params.retries  = 2
 params.budget   = 0                           // minutes of wall clock per job; 0 = each run in one job (see --chunks)
 params.chunks   = 50                          // with --budget, the most jobs one run may be spread over
 params.exclude  = ''
+params.limitExit = '130,140'                  // exit codes of a job LSF killed at the run limit: no retry
 params.inflight = null                        // runs in the pipeline at once (run gate); default params.queueCap + 500
 params.apptainer = '/software/isg/private/wrappers/apptainer/1.4.0'
 params.nfConfig = false                       // set to true by src_ind/nextflow.config (checked)
@@ -143,7 +148,11 @@ process SIM {
     clusterOptions { lsfOpts() }
     maxRetries Math.max(params.retries as int, params.chunks as int)
     errorStrategy {
+        // COORD: killed at the queue's run limit (--limitExit): another attempt on the same queue would be killed at
+        //        the same point, so the run goes straight to <batch>_failed.csv for the stragglers step (long queue)
+        def lim = params.limitExit.toString().tokenize(' ,').collect { it as int }
         def s = task.exitStatus == 67 ? (task.attempt <= params.chunks ? 'retry' : 'ignore')
+              : lim.contains(task.exitStatus) ? 'ignore'
                                       : (task.attempt <= params.retries ? 'retry' : 'ignore')
         if( s == 'ignore' ) { release("${rep},${sce}".toString()) } // COORD: given up: its gate slot goes to the next run
         s
