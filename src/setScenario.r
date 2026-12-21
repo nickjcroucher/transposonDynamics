@@ -8,7 +8,8 @@
 #      generations), data/rerun-main.csv (all the rest, 200 generations) and data/rerun-xmas.csv (the special
 #      batches of src_ind/christmasRun.sh)
 # arg: 0
-# date: 20260707,20260721,20261215 (rerun-main.csv: the main batch without its all-evolving runs)
+# date: 20260707,20260721,20261215 (rerun-main.csv: the main batch without its all-evolving runs),
+#       20261221 (rerun-xmas.csv: homologousAutoRecom 0 and 1 beside the 0.5 already run)
 
 pRt = 1
 
@@ -109,8 +110,11 @@ mAin = unique(res)[!(kEy(unique(res)) %in% kEy(unique(evo))),]
 if(pRt>0){write.table(mAin, "../data/rerun-main.csv", sep = ",", row.names = F, col.names = F, quote = F)}
 
 ## 2 Special batches of src_ind/christmasRun.sh: no gene recombination, across every jump and copy rate, all three
-##   hypotheses fixed, homologousAutoRecom = 0.5, haploid hosts, every other parameter at its default. The two
-##   batches run this same list and differ only in their gene fitness table (src/gFitness_special.r), so their
-##   results are kept apart by batch (data/sum/<batch>) rather than by run list.
-xmas = sceSet(jp = unique(a$jumpRate), cp = unique(a$copyRate), rc = 0, hAR = .5)
+##   hypotheses fixed, haploid hosts, every other parameter at its default, over homologousAutoRecom 0, 0.5 and 1
+##   (host rows 1643, 2003, 2363): no self-recombination, half, and always. The two batches run this same list and
+##   differ only in their gene fitness table (src/gFitness_special.r), so their results are kept apart by batch
+##   (data/sum/<batch>) rather than by run list. So the two batches are six sets of runs: 36 transposon rows x 3
+##   host rows x 10 replicates = 1080 runs each. The 0.5 third was run first; tpnMassRun.nf skips what data/sum/
+##   <batch>/done.csv already holds, so the longer list can be given to the same batch to add the other two.
+xmas = sceSet(jp = unique(a$jumpRate), cp = unique(a$copyRate), rc = 0, hAR = c(0, .5, 1))
 if(pRt>0){write.table(unique(xmas), "../data/rerun-xmas.csv", sep = ",", row.names = F, col.names = F, quote = F)}
