@@ -12,9 +12,10 @@
 #       flip= (and a switch on the page) swaps the two: colour / marker colour = total transposon count,
 #       contour lines / marker size and isosurfaces = share of transposon-free hosts.
 #       All values are means over finished replicates.
-#       Both views also carry the realised-rate trace (pink, #ff00ffff): one point per generation up to the one on the
-#       slider, joined point-to-point (type "b"), at the mean jump, copy and gene recombination rate actually in force
-#       in the runs on view (rec.rate, simulate.r: after the jumpH1 / copyH1 / recomH1 modifiers), with its 95%
+#       Both views also carry the realised-rate trace (pink, #ff00ffff): one trace per scenario on view, holding only
+#       that scenario's own replicates (never several scenarios averaged together), with one point per generation up to
+#       the one on the slider, joined point-to-point (type "b"), at the mean jump, copy and gene recombination rate
+#       actually in force there (rec.rate, simulate.r: after the jumpH1 / copyH1 / recomH1 modifiers), with its 95%
 #       confidence region (ellipse) or volume (ellipsoid) as a pink halo. Each mean is taken on the scale of its own
 #       axis, so on a log axis it is a geometric mean and its region is symmetric as drawn: dot and halo always read
 #       against the axis they sit on. Hovering gives the rate it stands for, whose interval is then uneven. Drawn only while every axis holds one of
@@ -339,20 +340,26 @@ cLev = pretty(tRng, n = 10)      # contour levels on the total (flip = FALSE)
 fLev = seq(0, 1, .1)             # contour levels on the transposon-free share (flip = TRUE)
 fLab = "share of transposon-free hosts"
 
-## Realised-rate trace: the cells on view pooled into one mean and its 95% confidence half-width, per generation
-poolView = function(nm, cs, t){
+## Realised-rate trace: ONE point per scenario (parameter combination), its own replicates averaged and nothing else.
+## Scenarios are never averaged together: each keeps its own trace, next to the grid point it was run at.
+cellRate = function(nm, k, t){
   r = rAte[[nm]]
-  if(is.null(r) || length(cs) == 0){return(NULL)}
-  m = r$m[cs, t]; s = r$sd[cs, t]; n = r$n[cs, t]
-  k = which(!is.na(m) & n > 0)
-  if(length(k) == 0){return(NULL)}
-  m = m[k]; s = s[k]; n = n[k]
-  N = sum(n); M = sum(n * m) / N
-  V = (sum(pmax(n - 1, 0) * s^2) + sum(n * (m - M)^2)) / max(N - 1, 1)
-  c(mean = M, ci = 1.96 * sqrt(V / N))
+  if(is.null(r)){return(NULL)}
+  m = r$m[k, t]; s = r$sd[k, t]; n = r$n[k, t]
+  if(is.na(m) || is.na(n) || n <= 0){return(NULL)}
+  c(mean = m, ci = 1.96 * ifelse(is.na(s), 0, s) / sqrt(n))
 }
-## An axis position (what poolView() returns) onto a lattice axis of grid indices, interpolated between its ticks
-toIdx = function(pos, vals){approx(axPos(vals), seq_along(vals), pos, rule = 2)$y}
+## An axis position (what cellRate() returns) onto a lattice axis of grid indices, interpolated between its ticks and
+## carried on past them at the end segment's slope: a realised rate often sits outside the grid it was run on (a
+## Charlesworth jump rate divided by copy number, say), and clamping it to the last tick would hide the drift
+toIdx = function(pos, vals){
+  a = axPos(vals); b = seq_along(vals); n = length(b)
+  if(n < 2){return(rep(1, length(pos)))}
+  y = approx(a, b, pos, rule = 1)$y
+  i = !is.na(pos) & pos < a[1];  y[i] = b[1] + (pos[i] - a[1]) * (b[2] - b[1]) / (a[2] - a[1])
+  i = !is.na(pos) & pos > a[n];  y[i] = b[n] + (pos[i] - a[n]) * (b[n] - b[n - 1]) / (a[n] - a[n - 1])
+  y
+}
 pInk = "#ff00ffff"; pHalo = "#ff00ff4d" # the trace, and its 95% region at alpha 0.3
 
 ##### 5 Static version (lattice): jump x copy rate by recombination rate, last generation, one page per parameter group #####
@@ -367,14 +374,18 @@ hAt = if(opt$flip) pretty(tRng, n = 24) else seq(0, 1, .05)
 cAt = if(opt$flip) fLev else cLev
 mLab = if(opt$flip) paste0("colour = ", zLab, "; lines = ", fLab) else paste0("colour = ", fLab, "; lines = ", zLab)
 ## Pink trace: the realised jump and copy rates of generations 0 .. G-1, one trace per panel (packet = recombination rate)
-latTrace = function(cs){
+latTrace = function(cs){ # one trace per scenario in the panel, each over the generations
   if(length(cs) == 0 || length(xV) < 2 || length(yV) < 2){return(NULL)}
   th = seq(0, 2 * pi, length.out = 49)
-  o = lapply(seq_along(gens), function(t){
-    a = poolView("jumpRate", cs, t); b = poolView("copyRate", cs, t)
-    if(is.null(a) || is.null(b)){return(NULL)}
-    list(x = toIdx(a[1], xV), y = toIdx(b[1], yV),
-         hx = toIdx(a[1] + a[2] * cos(th), xV), hy = toIdx(b[1] + b[2] * sin(th), yV))
+  o = lapply(cs, function(k){
+    p = lapply(seq_along(gens), function(t){
+      a = cellRate("jumpRate", k, t); b = cellRate("copyRate", k, t)
+      if(is.null(a) || is.null(b)){return(NULL)}
+      list(x = toIdx(a[1], xV), y = toIdx(b[1], yV),
+           hx = toIdx(a[1] + a[2] * cos(th), xV), hy = toIdx(b[1] + b[2] * sin(th), yV))
+    })
+    p = p[!sapply(p, is.null)]
+    if(length(p) == 0){NULL}else{p}
   })
   o = o[!sapply(o, is.null)]
   if(length(o) == 0){NULL}else{o}
@@ -383,10 +394,17 @@ pdf(paste0(oUt, ".pdf"), width = 11, height = 8.5)
 for(g in intersect(grp, d$group[!is.na(d$transposonFreeHosts)])){ # groups without a finished run have nothing to draw
   dg = d[d$group == g,]
   trc = if(is.null(rAte)){NULL}else{lapply(rV, function(r){latTrace(which(cells$group == g & cells$recom == r))})}
+  ## room for traces that run outside the grid, so a drift past the last tick is still drawn
+  xR = c(.5, length(xV) + .5); yR = c(.5, length(yV) + .5)
+  pTs = if(is.null(trc)){list()}else{unlist(unlist(trc, recursive = FALSE), recursive = FALSE)}
+  if(length(pTs) > 0){
+    xR = range(xR, sapply(pTs, function(q){range(q$hx, q$x, na.rm = TRUE)}), na.rm = TRUE)
+    yR = range(yR, sapply(pTs, function(q){range(q$hy, q$y, na.rm = TRUE)}), na.rm = TRUE)
+  }
   print(levelplot(as.formula(paste(hVar, "~ xi * yi | panel")), data = dg, at = hAt, col.regions = hcl.colors(length(hAt) - 1, "viridis", alpha = .5),
-    xlab = "Transposon jump rate", ylab = "Transposon copy rate", as.table = TRUE,
+    xlab = "Transposon jump rate", ylab = "Transposon copy rate", as.table = TRUE, xlim = xR, ylim = yR,
     main = list(paste0(g, "\ngeneration ", G - 1, ": ", mLab,
-                       if(!is.null(rAte)) "\npink: realised jump and copy rate, averaged on each axis's own scale, generation 0 to last, with its 95% confidence region" else ""), cex = .9),
+                       if(!is.null(rAte)) "\npink: realised jump and copy rate, one trace per scenario over its own replicates;\ngeneration 0 to the last, averaged on each axis's scale, with its 95% confidence region" else ""), cex = .9),
     scales = list(x = list(at = seq_along(xV), labels = axLab(xV), rot = 45), y = list(at = seq_along(yV), labels = axLab(yV))),
     panel = function(x, y, z, subscripts, ...){
       panel.levelplot(x, y, z, subscripts = subscripts, ...)
@@ -394,12 +412,12 @@ for(g in intersect(grp, d$group[!is.na(d$transposonFreeHosts)])){ # groups witho
       ok = subscripts[!is.na(cv[subscripts])]
       if(length(unique(cv[ok])) > 1){panel.contourplot(x, y, cv, subscripts = ok, at = cAt, contour = TRUE, region = FALSE, labels = TRUE, col = "black")}
       tr = if(is.null(trc) || length(subscripts) == 0){NULL}else{trc[[match(dg$recom[subscripts[1]], rV)]]} # the panel's own recombination rate: lattice drops empty panels, so packet numbers need not line up
-      if(!is.null(tr)){
-        for(q in tr){panel.polygon(q$hx, q$hy, col = pHalo, border = NA)}
-        panel.xyplot(sapply(tr, `[[`, "x"), sapply(tr, `[[`, "y"), type = "b", col = pInk, pch = 16, cex = .5, lwd = 1)
-      }
+      if(!is.null(tr)){for(cl in tr){ # one scenario at a time: its halos, then its points joined over the generations
+        for(q in cl){panel.polygon(q$hx, q$hy, col = pHalo, border = NA)}
+        panel.xyplot(sapply(cl, `[[`, "x"), sapply(cl, `[[`, "y"), type = "b", col = pInk, pch = 16, cex = .5, lwd = 1)
+      }}
     }))
-};rm(list = intersect(ls(), c("g", "dg", "trc"))) # nothing to remove when no group had a finished run
+};rm(list = intersect(ls(), c("g", "dg", "trc", "pTs", "xR", "yR"))) # nothing to remove when no group had a finished run
 invisible(dev.off()); rm(d)
 
 ##### 6 Interactive version (plotly), saved as one standalone HTML file #####
@@ -504,7 +522,8 @@ paste0('<script src="data:application/javascript;base64,', jsonlite::base64_enc(
 paste0('<p>2D (z = none): colour = ', fLab, '; lines = ', zLab, '. ',
        '3D: marker colour = ', fLab, '; marker size and grey surfaces = ', zLab, '. ',
        '"flip" swaps the two. All values are means over finished replicates; hover for details.</p>'),
-paste0('<p>Pink (#ff00ffff): the mean jump, copy and gene recombination rate actually in force in the runs on view, ',
+paste0('<p>Pink (#ff00ffff): the jump, copy and gene recombination rate actually in force, one trace per scenario on ',
+       'view and nothing averaged across scenarios: each is the mean over the replicates of that scenario, ',
        'one point per generation up to the one on the slider and joined point to point, each inside its 95% confidence ',
        'region at alpha 0.3. Every mean is taken on the scale of the axis it is drawn against, so on a log axis it is a ',
        'geometric mean and its region is symmetric as you see it; hover for the rate itself. It is drawn only while ',
@@ -658,27 +677,20 @@ function title() {
 }
 function axisDef(p) { return {title: {text: p.label}, tickvals: p.pos, ticktext: p.values, zeroline: false}; }
 
-// Realised-rate trace. The cells on view are pooled over the individuals behind them (transposons for the jump and
-// copy rate, hosts for the gene recombination rate): mean = sum(n * m) / sum(n), and the spread adds each cell\'s own
-// spread to the spread between cells (law of total variance), so the 95% half-width is 1.96 * sqrt(V / N).
-function ratePool(nm, t, cs) {
+// Realised-rate trace. ONE point per scenario (parameter combination), holding only its own replicates\' average:
+// the mean already pools that cell\'s replicates over the individuals behind them (transposons for the jump and copy
+// rate, hosts for the gene recombination rate), so the 95% half-width is 1.96 * sd / sqrt(n) of that cell alone.
+// Scenarios are never averaged together: each keeps its own trace, beside the grid point it was run at.
+function cellRate(nm, t, c) {
   const R = DAT.rate && DAT.rate[nm]; if (!R) return null;
-  const m = R.m[t], s = R.sd[t], n = R.n[t], rows = []; let N = 0, SM = 0;
-  cs.forEach(c => {
-    const mi = m[c], ni = n[c];
-    if (mi === null || mi === undefined || isNaN(mi) || !(ni > 0)) return;
-    const si = (s[c] === null || s[c] === undefined || isNaN(s[c])) ? 0 : s[c];
-    rows.push([mi, si, ni]); N += ni; SM += ni * mi;
-  });
-  if (!rows.length || !(N > 0)) return null;
-  const M = SM / N;
-  let V = 0; rows.forEach(r => { V += Math.max(r[2] - 1, 0) * r[1] * r[1] + r[2] * (r[0] - M) * (r[0] - M); });
-  return {m: M, ci: 1.96 * Math.sqrt(V / Math.max(N - 1, 1) / N)};
+  const m = R.m[t][c], n = R.n[t][c];
+  if (m === null || m === undefined || isNaN(m) || !(n > 0)) return null;
+  const s = (R.sd[t][c] === null || R.sd[t][c] === undefined || isNaN(R.sd[t][c])) ? 0 : R.sd[t][c];
+  return {m: m, ci: 1.96 * s / Math.sqrt(n)};
 }
 // The pooled values are already on the axis\'s scale, so they are plotted where they stand and the confidence region
 // is a plain ellipse / ellipsoid around them. Only the readout converts back: on a log axis the mean is a geometric
 // mean, so 10^m is the rate it stands for and 10^(m -/+ ci) its interval, which is not symmetric in rate units.
-const rBack = (R, v) => R.log ? Math.pow(10, v) : v;
 const rTxt = (R, q) => R.log
   ? fmtE(Math.pow(10, q.m)) + " (95% CI " + fmtE(Math.pow(10, q.m - q.ci)) + " to " + fmtE(Math.pow(10, q.m + q.ci)) + ")"
   : fmtE(q.m) + " \\u00b1 " + fmtE(q.ci) + " (95% CI)";
@@ -689,21 +701,32 @@ function rateTraces(is3d, X, Y, Z) {
   if (!st.rate) return [];
   const ax = is3d ? [X, Y, Z] : [X, Y];
   if (!ax.every(p => p && DAT.rate[p.name])) { rateNote = " (only for jump, copy and gene recombination rate axes)"; return []; }
-  const cs = matching(), pt = [];
-  for (let t = 0; t <= st.t; t++) {
-    const v = ax.map(p => ratePool(p.name, t, cs));
-    if (!v.some(q => q === null)) pt.push({g: DAT.gens[t], v: v});
-  }
-  if (!pt.length) { rateNote = " (no rate recorded for what is on view)"; return []; }
-  const co = k => pt.map(p => p.v[k].m);
-  const T = Object.assign(clone(is3d ? TPL.rPt3 : TPL.rPt2), {x: co(0), y: co(1),
-    text: pt.map(p => "<b>Generation " + p.g + "</b><br>" + ax.map((q, k) =>
-      "mean " + q.label.toLowerCase() + ": " + rTxt(DAT.rate[q.name], p.v[k])).join("<br>"))});
-  if (is3d) T.z = co(2);
-  let H;
-  if (is3d) { // one mesh of ellipsoids, each spanning its point\'s confidence half-width on all three axes
-    const NU = 16, NV = 10, vx = [], vy = [], vz = [], ii = [], jj = [], kk = [];
+  const sEr = []; // one series of generations per scenario on view
+  matching().forEach(c => {
+    const pt = [];
+    for (let t = 0; t <= st.t; t++) {
+      const v = ax.map(p => cellRate(p.name, t, c));
+      if (!v.some(q => q === null)) pt.push({g: DAT.gens[t], c: c, v: v});
+    }
+    if (pt.length) sEr.push(pt);
+  });
+  if (!sEr.length) { rateNote = " (no rate recorded for what is on view)"; return []; }
+  // every scenario in one trace, the series kept apart by nulls, so the line never jumps between scenarios
+  const px = [], py = [], pz = [], tx = [];
+  sEr.forEach(pt => {
     pt.forEach(p => {
+      px.push(p.v[0].m); py.push(p.v[1].m); if (is3d) pz.push(p.v[2].m);
+      tx.push("<b>Generation " + p.g + "</b><br>" + axisText(onAxes().map(a => DAT.ci[a][p.c])) + "<br>" +
+              ax.map((q, k) => "mean " + q.label.toLowerCase() + ": " + rTxt(DAT.rate[q.name], p.v[k])).join("<br>"));
+    });
+    px.push(null); py.push(null); if (is3d) pz.push(null); tx.push("");
+  });
+  const T = Object.assign(clone(is3d ? TPL.rPt3 : TPL.rPt2), {x: px, y: py, text: tx});
+  if (is3d) T.z = pz;
+  let H;
+  if (is3d) { // one mesh of ellipsoids, each spanning its own point\'s confidence half-width on all three axes
+    const NU = 12, NV = 8, vx = [], vy = [], vz = [], ii = [], jj = [], kk = [];
+    sEr.forEach(pt => pt.forEach(p => {
       const b0 = vx.length;
       for (let a = 0; a <= NV; a++) for (let b = 0; b < NU; b++) {
         const ph = Math.PI * a / NV, th = 2 * Math.PI * b / NU;
@@ -715,16 +738,16 @@ function rateTraces(is3d, X, Y, Z) {
         const q = b0 + a * NU + b, q2 = b0 + a * NU + (b + 1) % NU;
         ii.push(q, q); jj.push(q2, q2 + NU); kk.push(q2 + NU, q + NU);
       }
-    });
+    }));
     H = Object.assign(clone(TPL.rHalo3), {x: vx, y: vy, z: vz, i: ii, j: jj, k: kk});
   } else { // one filled trace holding every point\'s confidence ellipse, the pieces kept apart by nulls
     const hx = [], hy = [];
-    pt.forEach(p => {
-      for (let i = 0; i <= 48; i++) { const a = 2 * Math.PI * i / 48;
+    sEr.forEach(pt => pt.forEach(p => {
+      for (let i = 0; i <= 32; i++) { const a = 2 * Math.PI * i / 32;
         hx.push(p.v[0].m + p.v[0].ci * Math.cos(a));
         hy.push(p.v[1].m + p.v[1].ci * Math.sin(a)); }
       hx.push(null); hy.push(null);
-    });
+    }));
     H = Object.assign(clone(TPL.rHalo2), {x: hx, y: hy});
   }
   return [H, T]; // halo first, so the points sit on top of it
