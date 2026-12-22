@@ -39,7 +39,7 @@
 #      exit 0 done or handed over; 1 bad option, another copy running, quota too tight, paused or packing failed;
 #      130 interrupted; other: Nextflow's exit code
 # arg: 0 (options above are optional)
-# date: 20261214, 20261215, 20261221 (pause / hand-over signals no longer kill tee and Nextflow; hand-over on URG)
+# date: 20261214, 20261215, 20261221 (pause / hand-over signals no longer kill tee and Nextflow; hand-over on URG), 20261222 (staged results packed before a restart and at a pause)
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1 # COORD: Nextflow reads src_ind/nextflow.config only when started from src_ind/
@@ -101,7 +101,7 @@ pause(){ # COORD: stop submitting, keep running simulations (they hold claims; t
   local p; p=$(bjobs -p -noheader -o 'jobid job_name' 2>/dev/null | awk '$2 ~ /^nf-SIM/ {print $1}')
   [[ -n $p ]] && bkill $p > /dev/null 2>&1 && say "cancelled $(wc -w <<< "$p") pending simulation jobs (not started; submitted again on the next run)"
   say "$(heldRuns) simulation jobs still running; they finish on their own"
-  pack
+  pack final # COORD: every staged result into done.csv now, so the next driver does not run them again (20261222)
 }
 handOver(){ # COORD: LSF sends URG 2 h before the driver job's run limit (run_batch.bsub: -wa URG -wt 120)
   say "LSF run limit near (URG)"
@@ -148,7 +148,10 @@ if (( doSim )); then
   elif awk -v n="$need" -v f="$free" -v s="$share" 'BEGIN {exit !(n > f * s)}'; then
     say "the batch may hold more than $share of the team's free files: lower params.queueCap in nextflow.config, free files, or --share"; exit 1
   fi
-  pack || exit 1 # COORD: results staged by jobs that ran while no coordinator was running (e.g. after a reboot)
+  # COORD: results staged by jobs that ran while no coordinator was running (after a hand-over, a pause or a reboot).
+  #        "final" packs them all, part bundle included, BEFORE Nextflow reads done.csv: a finished run counts as done
+  #        only once packed, so with the plain 2000-run bundles, on 20261222 a hand-over ran 442 finished runs again.
+  pack final || exit 1
 
   ##### 2 Simulations, packing and quota watch #####
   # COORD: Nextflow runs as a child of this script, so it lives as long as this job / tmux session. HUP is ignored (a

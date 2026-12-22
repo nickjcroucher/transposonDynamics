@@ -59,7 +59,7 @@ For large batches, use `src_ind/run_batch.sh`. It keeps the batch inside the tea
 
 `<batch>` is the run list's name, e.g. `rerun`. A run without a completion line is retried (`--retries`, default 2), and every attempt is staged, so its log is kept. Runs that never finished are written to `data/<batch>_failed.csv` when the pipeline ends cleanly. Every path is absolute, and a job that cannot see the project folder fails and is retried.
 
-**Restarts.** Run the same command again at any point (driver job ended, host rebooted, quota pause, Ctrl-C). Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3. Only one coordinator runs at a time (lock file `work/.run_batch.lock`).
+**Restarts.** Run the same command again at any point (driver job ended, host rebooted, quota pause, Ctrl-C). It packs every staged result first, part bundle included, so a run that ended just before the stop counts as done before Nextflow reads the list. Runs in `done.csv` are skipped, and runs still held by a live LSF job (`data/stage/<batch>/claims/`) are not submitted again. So a restart never reruns a finished run or doubles a running one, even after Nextflow's task folders are gone. A finished batch goes straight to step 3. Only one coordinator runs at a time (lock file `work/.run_batch.lock`).
 
 Usually `run_batch.sh` is left to LSF, as the driver job `run_batch.bsub` (basement queue, 30-day limit). Two hours before that limit LSF warns the job (`URG`): it stops submitting, leaves the running simulations to finish, and submits itself again, so a batch of any length carries on without anyone watching.
 
@@ -112,9 +112,9 @@ cd src_ind && bsub < ana_weekly.sh
 | 3 `main` | The parameter space apart from its all-evolving runs (`data/rerun-main.csv`), 200 generations each, on the measured tables |
 | 4 `evolving` | The all-evolving runs (`data/rerun-evolving.csv`), 1000 generations each, chunked across several jobs |
 | 5 `stragglers` | Whatever each batch gave up on (`data/<batch>_failed.csv`), once more on the long queue, where a chunk is worth days rather than hours, under the same batch name |
-| 6 maps | One `ana_contour.sh` job per batch, each with its own `tag=` |
+| 6 maps | One `ana_contour.sh` job per batch, each with its own `tag=` (8 GB for the two special batches, which are small; `ana_contour.sh`'s own 96 GB for the rest) |
 
-Both special batches run the same 360 runs (`data/rerun-xmas.csv`) and differ only in their gene fitness table, so they are kept apart by batch name: `data/sum/xmas1/` and `data/sum/xmas2/`, mapped to `res/ana_contour--<date>-xmas1.*` and `...-xmas2.*`.
+Both special batches run the same 1,080 runs (`data/rerun-xmas.csv`) and differ only in their gene fitness table, so they are kept apart by batch name: `data/sum/xmas1/` and `data/sum/xmas2/`, mapped to `res/ana_contour--<date>-xmas1.*` and `...-xmas2.*`.
 
 A batch runs on its own settings file, which is how it gets its own fitness table: `christmasRun.sh` copies `data/input.csv` to `data/input-xmas1.csv` and `data/input-xmas2.csv` with the `gene fitness` line pointing at `gFitness-flat.csv` or `gFitness-full.csv`, and passes it as `tpnMassRun.nf --input` (with `--fitness false`, which keeps the tables in `data/` as step 0 made them). `sim_run.sh` copies that file, the GFFs and every `*-gFitness*.csv` to the node, and `func.r` builds the table name from the `gene fitness` line and the cell type's accession.
 
@@ -135,7 +135,9 @@ The two usable queues are very unlike each other (`bqueues -l normal week`):
 
 A 200-generation run fits 12 h comfortably — of 5,639 measured runs, 99.5% finished inside it and the longest took 27.6 h — so step 3 needs nothing special. A 1000-generation run does not, so step 4 is chunked: `tpnMassRun.nf --budget` gives each job that many minutes, and when the budget runs out `simulate.r` stops at its next save and prints `simulation paused`. `sim_run.sh` leaves the state in `data/tPn--<rep>_<sce>.rda` and exits 67, which Nextflow answers by submitting the run again; the next job loads that state and carries on. Because `tpnSave()` keeps the generation reached and the random number state along with the records, a chunked run gives exactly what one uninterrupted run gives — `test_simulation.r` checks that. `--chunks` caps how many jobs one run may be spread over; a run that is still unfinished then goes to `data/<batch>_failed.csv` for step 5.
 
-A run that LSF kills at the queue's run limit is not retried: `tpnMassRun.nf --limitExit '130,140'` (the exit codes seen on farm22 for `SIGINT` and `SIGUSR2`) sends it straight to `data/<batch>_failed.csv`, because another attempt on the same queue would be killed at the same point. Pass `--limitExit ''` to retry them like any other failure.
+A run that LSF kills at the queue's run limit is not retried: `tpnMassRun.nf --limitExit '140'` (`SIGUSR2`, the exit code seen on farm22) sends it straight to `data/<batch>_failed.csv`, because another attempt on the same queue would be killed at the same point. Pass `--limitExit ''` to retry them like any other failure.
+
+A run that LSF kills at its **memory** limit is given more instead: exit 130 (`SIGINT`, `--oomExit`) buys the next of `--memSteps`, 32 GB and then 64 GB, and only past the last step does the run go to `data/<batch>_failed.csv`. The kills are counted per run in `data/<batch>_oom.csv`, so a later pass or a new driver job starts such a run at the memory it had reached rather than back at `--mem`. Exit 130 was read as a run-limit kill until 22 Dec 2026, when the `xmas1` runs began dying at 8 GB after about three hours.
 
 Step 5 is chunked too, with `--long-budget` just under `week`'s 7-day limit, so no run is long enough to defeat the pipeline: one that needs more than one go there simply takes another. For the very worst runs, `--long-queue basement` gives 30 days a chunk on the same hosts.
 
@@ -363,7 +365,7 @@ So when a copy's only transposon jumps away and the break isn't repaired, the em
 | `data/rerun.csv` | every run of the study: every jump and copy rate and hypothesis, every recombination rate, both cell types, `homologousAutoRecom` 0 / 0.5 / 1, both `asymmetricRecom` values, 10 replicates. `christmasRun.sh` runs it as the two batches below, not as one |
 | `data/rerun-main.csv` | everything in `rerun.csv` except the all-evolving runs, 200 generations each: the batch that fits a 12 h queue as it is (1,321,920 runs) |
 | `data/rerun-evolving.csv` | the runs of `rerun.csv` whose three hypotheses all evolve, which run for 1000 generations: a batch of its own, chunked across several jobs, and mapped on its own (77,760 runs) |
-| `data/rerun-xmas.csv` | the special batches (see [Special batches](#special-batches-christmasrunsh)): no gene recombination across every jump and copy rate, all three hypotheses fixed, `homologousAutoRecom` 0.5, haploid, everything else at its default |
+| `data/rerun-xmas.csv` | the special batches (see [Special batches](#special-batches-christmasrunsh)): no gene recombination across every jump and copy rate, all three hypotheses fixed, `homologousAutoRecom` 0, 0.5 and 1, haploid, everything else at its default |
 
 Scenario numbers are positions in `raw/scenario.csv`, so **any change to the templates renumbers every scenario**: rerun `setScenario.r`, copy the new `data/rerun*.csv` and `raw/scenario.csv.gz` across, and treat earlier results as belonging to the old numbering.
 

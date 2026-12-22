@@ -56,7 +56,7 @@
 #      data/tPn--<rep>_<sce>.rda, one per paused run of step 4 until it finishes
 #      log: work/christmasRun-<date>.log (each batch also keeps its own work/run_batch-<date>.log)
 # arg: 0 (options above are optional)
-# date: 20261215 (queue split: short queue with chunked runs, long queue for the stragglers)
+# date: 20261215 (queue split: short queue with chunked runs, long queue for the stragglers), 20261221 (xmas maps: 8 GB)
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1 # COORD: run_batch.sh and nextflow.config are read from src_ind/
@@ -180,6 +180,9 @@ map(){ # map <tag> <summary folder> <run list>
   # COORD: -K waits for the map, so the batches are mapped one after another (96 GB each). --no-wait drops it and
   #        lets them run side by side, which is how ana_weekly.sh stays a job of a few seconds.
   (( doWait )) && k=(-K)
+  # COORD: the special batches hold 1080 runs (~30 KB each in R), so 8 GB is plenty; a 96 GB request waits for one of
+  #        the few large-memory hosts (on 20261221 for hours). The other batches keep ana_contour.sh's own 96 GB.
+  case $t in xmas1|xmas2) k+=(-M 8000 -R "select[mem>8000] rusage[mem=8000] span[hosts=1]");; esac
   say "map $t: bsub ${k[*]:-} ana_contour.sh (sums=../data/sum/$s rerun=../data/$r)"
   ANA_OPT="sums=../data/sum/$s rerun=../data/$r tag=$t" bsub ${k[@]+"${k[@]}"} < ana_contour.sh ||
     say "map $t: ana_contour.sh failed (see work/ana_contour-*.{o,e})"

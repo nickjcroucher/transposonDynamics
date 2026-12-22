@@ -34,9 +34,15 @@
 //                            so a short queue with many free slots can run it: set it below the queue's run limit.
 //              --chunks 50   with --budget, the most jobs one run may be spread over
 //              --retries 2   extra attempts for a run that ends without its completion line
-//              --limitExit '130,140'   exit codes of a job LSF killed at the queue's run limit (seen on farm22:
-//                            130 SIGINT, 140 SIGUSR2): no retry, the run goes straight to <batch>_failed.csv
+//              --limitExit '140'   exit codes of a job LSF killed at the queue's run limit (seen on farm22: 140,
+//                            SIGUSR2): no retry, the run goes straight to <batch>_failed.csv
 //                            (the stragglers step of christmasRun.sh); '' retries them like any failure
+//              --oomExit 130 exit code of a job LSF killed at its memory limit (farm22: SIGINT, 130; on 20261222 the
+//                            xmas1 runs died so after ~3 h at 8 GB). Such a run is submitted again with the next
+//                            amount of --memSteps; past the last one it is given up (<batch>_failed.csv)
+//              --memSteps '32000,64000'   memory (MB) of a run's next jobs after its 1st, 2nd... memory kill.
+//                            Kept across restarts in data/<batch>_oom.csv (one line per kill), so a later pass or
+//                            driver starts such a run at the memory it got to
 //              --inflight <queueCap + 500>   runs in the pipeline at once (each holds a task folder of ~9 files)
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
 // out: <stage>/<rep>_<sce>-<LSF job>.tar per ended attempt (then packed by pack_runs.sh into <arc>/ and <sum>/)
@@ -46,7 +52,8 @@
 // date: 20261214, 20261215 (--input / --fitness: a batch can run on its own settings and gene fitness table;
 //       --budget / --chunks: a run longer than the queue's limit is spread over several jobs),
 //       20261216 (run gate / --inflight: the main batch filled the file quota with task folders made ahead of time),
-//       20261221 (--limitExit: runs killed at the run limit are not retried)
+//       20261221 (--limitExit: runs killed at the run limit are not retried),
+//       20261222 (--oomExit / --memSteps: a run killed at its memory limit gets more; 130 is that, not the run limit)
 
 nextflow.enable.dsl = 2
 
@@ -81,16 +88,36 @@ params.retries  = 2
 params.budget   = 0                           // minutes of wall clock per job; 0 = each run in one job (see --chunks)
 params.chunks   = 50                          // with --budget, the most jobs one run may be spread over
 params.exclude  = ''
-params.limitExit = '130,140'                  // exit codes of a job LSF killed at the run limit: no retry
+params.limitExit = '140'                      // exit codes of a job LSF killed at the run limit: no retry
+params.oomExit  = 130                         // exit code of a job LSF killed at its memory limit: more memory
+params.memSteps = '32000,64000'               // memory (MB) after the 1st, 2nd... memory kill of a run
 params.inflight = null                        // runs in the pipeline at once (run gate); default params.queueCap + 500
 params.apptainer = '/software/isg/private/wrappers/apptainer/1.4.0'
 params.nfConfig = false                       // set to true by src_ind/nextflow.config (checked)
 
+// COORD: memory per run. A run LSF killed at its memory limit (--oomExit) is given the next of --memSteps on its next
+//        job. The kills are counted per run in data/<batch>_oom.csv (appended at each kill, read here), so the count
+//        holds across Nextflow sessions: a hand-over or a later pass of prioRun.sh does not start it at 8 GB again.
+//        (binding variables, as gate / freed above)
+oomFile = new File("${new File(params.pj.toString()).canonicalPath}/data/${params.batch ?: new File((params.rerun ?: 'rerun.csv').toString()).name.replaceFirst(/\.[^.]*$/, '')}_oom.csv")
+oomN    = new ConcurrentHashMap<String, Integer>()   // run -> memory kills so far
+oomSeen = ConcurrentHashMap.newKeySet()               // run:attempt already counted (the strategy may be asked twice)
+if( oomFile.exists() ) { oomFile.eachLine { l -> def k = l.trim(); if( k ) { oomN.merge(k, 1, { a, b -> a + b }) } } }
+def memSteps() { params.memSteps.toString().tokenize(' ,').collect { it as int } }
+def memFor(String k) { def n = oomN.getOrDefault(k, 0); def s = memSteps(); n == 0 || !s ? params.mem as int : s[Math.min(n, s.size()) - 1] }
+def oomKill(String k, int attempt) { // count one memory kill; true while a bigger step is left to try
+    if( oomSeen.add("${k}:${attempt}".toString()) ) {
+        oomN.merge(k, 1, { a, b -> a + b })
+        synchronized( oomFile ) { oomFile.parentFile.mkdirs(); oomFile << "${k}\n" }
+    }
+    oomN.getOrDefault(k, 0) <= memSteps().size()
+}
+
 // LSF options for every job: user group, memory, one host, and any hosts to avoid
-def lsfOpts() {
-    def sel = "mem>${params.mem}"
+def lsfOpts(mem = params.mem) {
+    def sel = "mem>${mem}"
     params.exclude.toString().tokenize(' ,').each { sel += " && hname!='${it}'" }
-    "-G ${params.group} -M ${params.mem} -R \"select[${sel}] rusage[mem=${params.mem}] span[hosts=1]\""
+    "-G ${params.group} -M ${mem} -R \"select[${sel}] rusage[mem=${mem}] span[hosts=1]\""
 }
 
 // LSF jobs of this user that have not ended (empty if LSF cannot be asked, e.g. in a local test)
@@ -145,13 +172,15 @@ process SETUP {
 process SIM {
     tag "${rep}_${sce}"
     queue params.queue
-    clusterOptions { lsfOpts() }
+    clusterOptions { lsfOpts(memFor("${rep},${sce}".toString())) }
     maxRetries Math.max(params.retries as int, params.chunks as int)
     errorStrategy {
         // COORD: killed at the queue's run limit (--limitExit): another attempt on the same queue would be killed at
         //        the same point, so the run goes straight to <batch>_failed.csv for the stragglers step (long queue)
+        // COORD: killed at its memory limit (--oomExit): again with the next of --memSteps (memFor, oomKill above)
         def lim = params.limitExit.toString().tokenize(' ,').collect { it as int }
         def s = task.exitStatus == 67 ? (task.attempt <= params.chunks ? 'retry' : 'ignore')
+              : task.exitStatus == (params.oomExit as int) ? (oomKill("${rep},${sce}".toString(), task.attempt as int) ? 'retry' : 'ignore')
               : lim.contains(task.exitStatus) ? 'ignore'
                                       : (task.attempt <= params.retries ? 'retry' : 'ignore')
         if( s == 'ignore' ) { release("${rep},${sce}".toString()) } // COORD: given up: its gate slot goes to the next run
