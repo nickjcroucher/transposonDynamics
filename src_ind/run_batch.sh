@@ -18,7 +18,8 @@
 #                USR1 pause: no new submissions, pending simulation jobs cancelled, running ones finish (packed by the
 #                     next run of this script); Nextflow is stopped hard, because its clean stop cancels running jobs
 #                INT / TERM full stop: Nextflow cancels its queued and running jobs
-#       Only one copy runs at a time (lock work/.run_batch.lock).
+#       Only one copy runs at a time (lock work/.run_batch.lock), unless --lane: a lane is a batch run beside the usual
+#       copy, with its own lock, log, task folders and LSF job names, so the two never touch each other's jobs.
 # in: usual, as an LSF job:   cd .../pj02/src_ind && bsub < run_batch.bsub         (see run_batch.bsub)
 #       pause:  bkill -s USR1 -J pj02batch          stop all:  bkill -J pj02batch; bkill -J 'nf-SIM*' 0
 #     or in the foreground, from src_ind/ inside tmux (detach with Ctrl-b d; do not close the window):
@@ -32,6 +33,13 @@
 #     a batch with its own settings file and gene fitness table (the special batches) goes through christmasRun.sh,
 #     which calls this script once per batch, --no-contour, and maps each batch itself; see its header
 #                  --lock-wait 0   seconds to wait for another copy to end (run_batch.bsub: 7200, for hand-overs)
+#                  --lane ''       run beside the usual copy (prioRun.sh PR_LANE): lock work/.run_batch-<lane>.lock,
+#                                  log work/run_batch-<lane>-<date>.log, task folders <pj>/nf-work-<lane>, Nextflow
+#                                  started from work/nf-<lane>/ (its own -resume history), LSF jobs named <lane>-SIM_(..)
+#                                  (a pause cancels only its own pending jobs). Run keys must not overlap the other copy's
+#                                  (saves are data/tPn--<rep>_<sce>.rda for every batch): xmas1/xmas2 cannot be lanes of each other
+#                  --cap <nextflow.config>   most LSF jobs of this copy at once (a lane: the rest of the 9999)
+#                  --sp ''         LSF user priority of its jobs (1-100, default 50), e.g. 10 so that the other copy's go first
 #     e.g. bash run_batch.sh
 #          bash run_batch.sh -- --rerun ../data/rerun_failed.csv        (runs that did not finish, as a batch of their own)
 #          bash run_batch.sh -- --arc /nfs/<team volume>/pj02/arc       (bundle tars on NFS instead of lustre)
@@ -39,13 +47,13 @@
 #      exit 0 done or handed over; 1 bad option, another copy running, quota too tight, paused or packing failed;
 #      130 interrupted; other: Nextflow's exit code
 # arg: 0 (options above are optional)
-# date: 20261214, 20261215, 20261221 (pause / hand-over signals no longer kill tee and Nextflow; hand-over on URG), 20261222 (staged results packed before a restart and at a pause)
+# date: 20261214, 20261215, 20261221 (pause / hand-over signals no longer kill tee and Nextflow; hand-over on URG), 20261222 (staged results packed before a restart and at a pause; --lane / --cap / --sp: evolving beside xmas)
 
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1 # COORD: Nextflow reads src_ind/nextflow.config only when started from src_ind/
 pj=$(cd .. && pwd)
 grp=team377f; fs=/lustre/scratch125
-floor=50000; stop=20000; share=0.5; every=600; bundle=2000; doSim=1; doCon=1; lockWait=0
+floor=50000; stop=20000; share=0.5; every=600; bundle=2000; doSim=1; doCon=1; lockWait=0; lane=; capOpt=; sp=
 while [[ $# -gt 0 ]]; do
   case $1 in
     --floor) floor=$2; shift 2;;
@@ -56,13 +64,19 @@ while [[ $# -gt 0 ]]; do
     --no-contour) doCon=0; shift;;
     --contour-only) doSim=0; shift;;
     --lock-wait) lockWait=$2; shift 2;;
+    --lane) lane=$2; shift 2;;
+    --cap) capOpt=$2; shift 2;;
+    --sp) sp=$2; shift 2;;
     --) shift; break;;
     *) echo "Unknown option $1 (tpnMassRun.nf options go after --)" >&2; exit 1;;
   esac
 done
 nfArgs=("$@") # COORD: passed unchanged to tpnMassRun.nf
+[[ -z $lane || $lane =~ ^[A-Za-z0-9]+$ ]] || { echo "--lane: letters and digits only" >&2; exit 1; }
 mkdir -p ../work
-lg=../work/run_batch-$(date +%Y%m%d).log
+lg=../work/run_batch${lane:+-$lane}-$(date +%Y%m%d).log
+# COORD: what a lane keeps apart from the usual copy (see --lane); the usual copy keeps its names of before 20261222
+wd=$pj/nf-work${lane:+-$lane}; jobPfx=${lane:-nf}-SIM; src=$PWD
 # COORD: bkill -s USR1 (pause) and LSF's run-limit warning go to EVERY process of the driver job, not only to this script. Programs
 #        it starts are therefore shielded (USR1/USR2 ignored, which they inherit and keep); only this script acts on
 #        them (traps below). Without it, on 20261221 a pause killed tee, then this script on its next log line (SIGPIPE).
@@ -71,8 +85,9 @@ exec > >(trap '' USR1 USR2; exec tee -a "$lg") 2>&1 # COORD: everything shown in
 say(){ echo "$(date '+%F %T') run_batch: $*"; }
 # COORD: one coordinator per project: two would submit the same runs twice. A new driver submitted on hand-over waits
 #        (--lock-wait) for the old one to finish its last packing round.
-exec 8> ../work/.run_batch.lock
-flock -w "$lockWait" 8 || { say "another run_batch.sh is running for $pj (lock ../work/.run_batch.lock); not started"; exit 1; }
+lk=../work/.run_batch${lane:+-$lane}.lock
+exec 8> "$lk"
+flock -w "$lockWait" 8 || { say "another run_batch.sh is running for $pj (lock $lk); not started"; exit 1; }
 say "started (host $(hostname); LSF job ${LSB_JOBID:-none}); options: ${nfArgs[*]:-none}"
 
 ## free files of the team: limit (hard, else soft) minus used; "" if lfs cannot tell
@@ -91,14 +106,14 @@ heldRuns(){ # runs claimed by an LSF job that has not ended (sim_run.sh claims);
   echo $n
 }
 pack(){ # COORD: one packing round (pack_runs.sh); "final" also packs a part bundle and every ended task folder
-  shield bash pack_runs.sh "$stage" "$sum" "$arc" "$bundle" "$pj/nf-work" "$([[ ${1:-} == final ]] && echo 0 || echo 30)" "${1:-}" ||
+  shield bash pack_runs.sh "$stage" "$sum" "$arc" "$bundle" "$wd" "$([[ ${1:-} == final ]] && echo 0 || echo 30)" "${1:-}" ||
     { say "pack_runs.sh failed (see above); staged runs are kept, fix and rerun this command"; return 1; }
 }
 phase=start; nf=
 pause(){ # COORD: stop submitting, keep running simulations (they hold claims; the next run of this script skips them
          #        and packs their results). Nextflow is killed hard: its clean stop would cancel the running jobs too.
   if [[ -n $nf ]] && kill -0 "$nf" 2>/dev/null; then kill -KILL "$nf"; wait "$nf" 2>/dev/null; fi
-  local p; p=$(bjobs -p -noheader -o 'jobid job_name' 2>/dev/null | awk '$2 ~ /^nf-SIM/ {print $1}')
+  local p; p=$(bjobs -p -noheader -o 'jobid job_name' 2>/dev/null | awk -v p="$jobPfx" 'index($2, p) == 1 {print $1}')
   [[ -n $p ]] && bkill $p > /dev/null 2>&1 && say "cancelled $(wc -w <<< "$p") pending simulation jobs (not started; submitted again on the next run)"
   say "$(heldRuns) simulation jobs still running; they finish on their own"
   pack final # COORD: every staged result into done.csv now, so the next driver does not run them again (20261222)
@@ -122,6 +137,10 @@ rerun=$(opt rerun "$pj/data/rerun.csv")
 batch=$(opt batch "$(basename "${rerun%.*}")")
 stage=$(opt stage "$pj/data/stage/$batch"); sum=$(opt sum "$pj/data/sum/$batch"); arc=$(opt arc "$pj/data/arc/$batch")
 done=$sum/.batch_complete
+# COORD: a batch claimed by a lane (prioRun.sh PR_LANE writes work/prioRun-owner-<batch>) runs only in that lane: a
+#        prioRun.sh started before 20261222 still lists evolving after xmas2 and would run it a second time
+own=$(cat "$pj/work/prioRun-owner-$batch" 2>/dev/null)
+if (( doSim )) && [[ -n $own && $own != "${lane:-main}" ]]; then say "batch $batch is run by lane $own (work/prioRun-owner-$batch); not started here"; exit 1; fi
 if (( doSim )) && [[ -f $done ]]; then
   say "batch $batch finished before ($done); skipping the simulations (delete that file to run them again)"; doSim=0
 fi
@@ -138,11 +157,11 @@ if (( doSim )); then
   #        files per bundle made. A run's own files stay on its node and arrive inside a tar. The 20 below covers
   #        all of it. With --budget, mind the space too: a paused run's state is tens of MB, so a full queue of them
   #        is a few hundred GB (the team's space quota is far larger, but it is not free).
-  cap=$(grep -E '^params\.queueCap *=' nextflow.config | grep -oE '[0-9]+' | head -1); cap=${cap:-9999}
+  cap=$(grep -E '^params\.queueCap *=' nextflow.config | grep -oE '[0-9]+' | head -1); cap=${capOpt:-${cap:-9999}}
   nRun=$(tr -d ' \r' < "$rerun" | cut -d, -f1,2 | grep -E '^[0-9]+,[0-9]+$' | sort -u | wc -l)
   need=$(( cap * 20 + bundle + (nRun / bundle + 1) * 2 + 1000 ))
   free=$(freeFiles)
-  say "batch $rerun: $nRun runs; up to $cap LSF jobs at once (nextflow.config); lustre files held at most ~$need; team $grp free files: ${free:-unknown}"
+  say "batch $rerun: $nRun runs; up to $cap LSF jobs at once (nextflow.config); lustre files held at most ~$need; ${lane:+lane $lane, }team $grp free files: ${free:-unknown}"
   if [[ -z $free ]]; then
     say "WARNING: could not read the quota of $grp on $fs; the quota watch is off"
   elif awk -v n="$need" -v f="$free" -v s="$share" 'BEGIN {exit !(n > f * s)}'; then
@@ -159,7 +178,19 @@ if (( doSim )); then
   #        cancels its queued and running LSF jobs; USR1 / USR2 / the quota pause keep running jobs (pause above).
   export NXF_OPTS=${NXF_OPTS:-'-Xms1g -Xmx6g'}
   trap '' HUP
-  ( trap '' USR1 USR2; exec nextflow run tpnMassRun.nf -resume -ansi-log false "${nfArgs[@]}" ) & # COORD: shielded as
+  nfRun=(nextflow run tpnMassRun.nf); nfDir=$src
+  if [[ -n $lane || -n $capOpt || -n $sp ]]; then
+    # COORD: a lane starts Nextflow from its own folder (src_ind/.nextflow holds the usual copy's -resume history and
+    #        lock); src_ind/nextflow.config is still read, as the script's project folder, and lane.config on top of it
+    nfDir=$pj/work/nf-${lane:-main}; mkdir -p "$nfDir"
+    { echo "// written by run_batch.sh $(date '+%F %T'); options --lane '$lane' --cap '$capOpt' --sp '$sp'"
+      [[ -n $capOpt ]] && echo "params.queueCap = $capOpt" && echo "executor.queueSize = $capOpt"
+      [[ -n $lane ]] && echo "executor.jobName = { '$lane-' + task.name.replaceAll(/[^A-Za-z0-9_()-]/, '_') }" # e.g. evolving-SIM_(1_2295955)
+      [[ -n $sp ]] && echo "params.lsfExtra = '-sp $sp'"
+    } > "$nfDir/lane.config"
+    nfRun=(nextflow run "$src/tpnMassRun.nf" -c "$nfDir/lane.config" -w "$wd")
+  fi
+  ( cd "$nfDir" && trap '' USR1 USR2 && exec "${nfRun[@]}" -resume -ansi-log false "${nfArgs[@]}" ) & # COORD: shielded as
   #        shield() does, written out so that $! is Nextflow itself (exec), which pause() kills
   nf=$!; phase=sim
   trap 'say "interrupted: stopping Nextflow (rerun this command to carry on)"; kill -TERM $nf 2>/dev/null; wait $nf; pack; exit 130' INT TERM
@@ -187,8 +218,8 @@ if (( doSim )); then
   done
   pack final || exit 1
   date > "$done"
-  say "simulations done; removing Nextflow task folders in $pj/nf-work and the staging folder $stage"
-  rm -rf "$pj/nf-work"
+  say "simulations done; removing Nextflow task folders in $wd and the staging folder $stage"
+  rm -rf "$wd"
   rmdir "$stage/claims" "$stage/bad" "$stage" 2> /dev/null || say "kept $stage (files left in it: see $stage/bad/ for unreadable results)"
   [[ -s $pj/data/${batch}_failed.csv ]] && say "$(wc -l < "$pj/data/${batch}_failed.csv") runs did not finish: rerun them with  bash run_batch.sh -- --rerun ../data/${batch}_failed.csv"
 fi

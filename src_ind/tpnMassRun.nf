@@ -45,6 +45,7 @@
 //                            driver starts such a run at the memory it got to
 //              --inflight <queueCap + 500>   runs in the pipeline at once (each holds a task folder of ~9 files)
 //              --exclude ''  hosts to avoid, space-separated (e.g. 'node-12-4-3 node-10-5-1')
+//              --lsfExtra ''  more bsub options for every job (run_batch.sh --lane gives '-sp 10': below the default 50)
 // out: <stage>/<rep>_<sce>-<LSF job>.tar per ended attempt (then packed by pack_runs.sh into <arc>/ and <sum>/)
 //      data/<batch>_failed.csv  runs that ended without a completion line after every attempt, in rerun.csv format
 //      <pj>/nf-work  Nextflow task folders (~9 files per job), removed by pack_runs.sh soon after each job ends
@@ -53,7 +54,8 @@
 //       --budget / --chunks: a run longer than the queue's limit is spread over several jobs),
 //       20261216 (run gate / --inflight: the main batch filled the file quota with task folders made ahead of time),
 //       20261221 (--limitExit: runs killed at the run limit are not retried),
-//       20261222 (--oomExit / --memSteps: a run killed at its memory limit gets more; 130 is that, not the run limit)
+//       20261222 (--oomExit / --memSteps: a run killed at its memory limit gets more; 130 is that, not the run limit;
+//       --lsfExtra: a batch run beside another one at a lower LSF priority)
 
 nextflow.enable.dsl = 2
 
@@ -88,6 +90,7 @@ params.retries  = 2
 params.budget   = 0                           // minutes of wall clock per job; 0 = each run in one job (see --chunks)
 params.chunks   = 50                          // with --budget, the most jobs one run may be spread over
 params.exclude  = ''
+params.lsfExtra = ''                          // more bsub options for every job, e.g. '-sp 10' (a low priority: run_batch.sh --lane)
 params.limitExit = '140'                      // exit codes of a job LSF killed at the run limit: no retry
 params.oomExit  = 130                         // exit code of a job LSF killed at its memory limit: more memory
 params.memSteps = '32000,64000'               // memory (MB) after the 1st, 2nd... memory kill of a run
@@ -117,7 +120,7 @@ def oomKill(String k, int attempt) { // count one memory kill; true while a bigg
 def lsfOpts(mem = params.mem) {
     def sel = "mem>${mem}"
     params.exclude.toString().tokenize(' ,').each { sel += " && hname!='${it}'" }
-    "-G ${params.group} -M ${mem} -R \"select[${sel}] rusage[mem=${mem}] span[hosts=1]\""
+    "-G ${params.group} -M ${mem} -R \"select[${sel}] rusage[mem=${mem}] span[hosts=1]\"" + (params.lsfExtra ? " ${params.lsfExtra}" : '')
 }
 
 // LSF jobs of this user that have not ended (empty if LSF cannot be asked, e.g. in a local test)
