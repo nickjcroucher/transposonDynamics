@@ -324,7 +324,7 @@ flowchart TD
 - **Unrepaired break.** An unrepaired break is recorded in `tpnFail`, and the broken copy has fitness 0 in the next generation. If recombination that generation covers the broken gene, the break is cleared.
 - **Both haploid sister copies.** If the matching transposons on both haploid sister copies jump in the same generation, the host's fitness is 0 in the next generation, whether or not the breaks are repaired.
 
-So when a copy's only transposon jumps away and the break isn't repaired, the empty copy can't become a parent.
+So when a copy's only transposon jumps away and the break isn't repaired, the empty copy can't become a parent. When the break *is* repaired and the sister copy carries nothing at that site, the copy is left transposon-free with no fitness penalty and goes on reproducing. A haploid offspring is a copy of one parent chromosome, mirrored, so it starts every generation with both copies alike and cannot drift this way; a diploid inherits two independent copies, so with `homologousAutoRecom > 0` and no gene recombination a diploid copy can lose its transposons altogether.
 
 ### Recombination
 
@@ -699,3 +699,4 @@ Results made with code before these commits differ from current results for the 
 | `f38052e` | `asymmetricRecom` added to the host template: scenario numbers are renumbered, and `TRUE` makes a longer segment less likely to be donated | All runs; the donor rule itself: haploid `recom > 0` |
 | `f38052e` | 1000 generations instead of 200 when `jumpH1`, `copyH1` and `hAReomH1` all evolve | Those runs |
 | `3f7af98` | A run can stop at a wall-clock budget and carry on in a later job (`TPN_BUDGET_MIN`); the saved state now carries the generation reached and the random number state, so a chunked run reproduces an uninterrupted one exactly | Runtime only, when `--budget` is used |
+| `a753112` | The transposon-presence checks of a `recom = 0` run now also require `homologousAutoRecom = 0`, as the check added in `725fc14` already did. A repaired jump whose sister site is empty leaves that copy transposon-free and still reproducing, which the older checks read as a bug and stopped the run | Diploid `recom = 0` with `homologousAutoRecom > 0`: those runs died part-way instead of finishing |
