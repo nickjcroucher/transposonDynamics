@@ -290,8 +290,8 @@ flowchart TD
 2. **Reproduction (Wright–Fisher).**
    - Each chromosome copy's fitness is the product, over its transposons, of the fitness of the gene each one sits in (1 for an intergenic site), minus size × `transposonEffect`, with a floor of 0.
    - A copy with an unrepaired break from the last generation gets fitness 0. So does the whole host if both haploid sister copies were broken.
+   - If every fitness is 0, the host population is eliminated and the run stops. This is tested both before and after the breaks are applied, since a round of breaks can take the last survivors with it.
    - Parents are sampled in proportion to fitness. A haploid offspring gets one sampled copy, duplicated; a diploid gets two.
-   - If every fitness is 0, the host population is eliminated and the run stops.
 3. **Transposon activity.**
    - Rates are set per transposon. `charlesworth` divides them by the host's transposon count, `evolving` multiplies them by heritable noise, and genotoxic generations can silence or boost jump rates.
    - Jumps are described in the next diagram.

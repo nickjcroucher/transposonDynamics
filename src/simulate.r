@@ -158,7 +158,7 @@ repeat{
     hPop.0$fitness[is.na(hPop.0$fitness)] = 1
     s0.fit = hPop.0; rm(hPop.0)
   }
-  if(sum(s0.fit$fitness)==0){ eLim = -2; break }
+  if(sum(s0.fit$fitness)==0){ eLim = -2; break } # every host already unfit before this generation's breaks are counted
 
   # 4 Pairing transposons & double-strand breaks with host fitness
   if(length(grep("@", sim.df$tpnFail)) > 0){
@@ -172,6 +172,8 @@ repeat{
       s0.fit$fitness[c(i, hPop + i)] = s0.fit$fitness[c(i, hPop + i)] * !c("0" %in% t0[[i]], "1" %in% t0[[i]])
     };rm(i,t0)
   }
+  # the breaks above can take the last survivors with them, so the population has to be re-checked after they are applied (a prokaryote double-strand break kills both copies at once)
+  if(sum(s0.fit$fitness)==0){ eLim = -2; break }
   # with no gene recombination and no repair, a chromosome can only lose all its transposons through an unrepaired gap, which costs it its fitness next generation
   if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(!(paste(s0.fit$host, s0.fit$chromosome)[s0.fit$fitness > 0] %in% paste(s0.tpn$host, s0.tpn$chromosome)))){stop("Transposon-free chromosome remains reproducible without recombination")}
   s0.tpnSeg = aggregate(tpn ~ host + chromosome, data = s0.tpn, FUN = function(x){return(paste(x, collapse = ";"))})
