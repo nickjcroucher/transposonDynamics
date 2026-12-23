@@ -190,7 +190,7 @@ repeat{
   # 6 Inherit appropriate parameters
   sim.df$familyTree = paste(fTree[,1], fTree[,2], sep = ";")
   sim.df$transposon = gsub("^;","", gsub(";$","", paste(fTree[,3], fTree[,4], sep = ";")))
-  if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(sim.df$transposon=="")){stop("Transposon error on reproduction step")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(sim.df$transposon=="")){stop("Transposon error on reproduction step")}
   sim.df$hARecomRate = fTree$har
   sim.df[,4:5] = ""
 
@@ -201,7 +201,7 @@ repeat{
   s0.tpnLen = lengths(s0.tpn)
   if(sum(s0.tpnLen)==0){ eLim = -1; break }
   s0.tpn = data.frame(tpn = unlist(s0.tpn), host = rep(seq_len(length(s0.tpn)), s0.tpnLen), fitness = 1)
-  if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(!(seq_len(hPop) %in% s0.tpn$host))){stop("Transposon error on transposon expansion step")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(!(seq_len(hPop) %in% s0.tpn$host))){stop("Transposon error on transposon expansion step")}
   s0.tpn = cbind(s0.tpn[s0.tpn$tpn!="",], tPn.io(s0.tpn$tpn))
   s0.tpn$numTpn = rep(s0.tpnLen, s0.tpnLen)
 
@@ -304,7 +304,7 @@ repeat{
   };rm(i, r)
   if(nrow(s0.final)<1){ eLim = -1; break }
   s0.final = cbind(s0.final, tPn.io(s0.final$tpn))
-  if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & (length(seq_len(hPop)) != length(unique(s0.final$host)))){stop("Transposon error at end of transposon stage")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & (length(seq_len(hPop)) != length(unique(s0.final$host)))){stop("Transposon error at end of transposon stage")}
 
   ##### Gene recombination stage (assume no transposons excise / add complications) #####
   cat(" Recombination\n")
@@ -454,7 +454,7 @@ repeat{
   ##### Harmonize all transposon records from all stages #####
   s0.final = aggregate(tpn ~ host, data = s0.final, FUN = function(x){paste0(x, collapse = ";")})
   sim.df$transposon = s0.final[match(as.numeric(row.names(sim.df)), s0.final$host),2]
-  if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(is.na(sim.df$transposon))){stop("Transposon error at recombination stage")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(is.na(sim.df$transposon))){stop("Transposon error at recombination stage")}
   if(any(is.na(sim.df$transposon))){sim.df$transposon[is.na(sim.df$transposon)] = ""}
   sim.df$transposon = apply(sim.df, 1, FUN = function(x){return(tPn.x(x[3]))})
 }
