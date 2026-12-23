@@ -185,7 +185,7 @@ draw <- function() {
   stage(P$act, "Transposon", oi["orange"])
   ax <- X(P$act[1]); ay <- P$act[2]
   y_j <- ay - 1; y_c <- ay - 7
-  # jump: source left empty with a break
+  # jump: the source site drawn with a gap (a diploid whose template holds nothing there keeps the gap; a prokaryote repairs from the complementary strand, which always carries the element)
   chrom(ax - 7.5, ax - 3.5, y_j); chrom(ax - 2.5, ax + 13, y_j)
   tn(ax - 3, y_j, col = oi["red"], fill = NA, lty = "22")
   tn(ax + 8.5, y_j)
