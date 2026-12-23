@@ -172,7 +172,7 @@ repeat{
       s0.fit$fitness[c(i, hPop + i)] = s0.fit$fitness[c(i, hPop + i)] * !c("0" %in% t0[[i]], "1" %in% t0[[i]])
     };rm(i,t0)
   }
-  # without recombination or homologous repair, a chromosome can only lose all transposons via an unrepaired jump (DSB), which must leave it unable to reproduce
+  # with no gene recombination and no repair, a chromosome can only lose all its transposons through an unrepaired gap, which costs it its fitness next generation
   if(host.0$recom == 0 & host.0$homologousAutoRecom == 0 & any(!(paste(s0.fit$host, s0.fit$chromosome)[s0.fit$fitness > 0] %in% paste(s0.tpn$host, s0.tpn$chromosome)))){stop("Transposon-free chromosome remains reproducible without recombination")}
   s0.tpnSeg = aggregate(tpn ~ host + chromosome, data = s0.tpn, FUN = function(x){return(paste(x, collapse = ";"))})
   s0.tpnSeg = merge(s0.tpnSeg, s0.fit, all = T)
@@ -188,6 +188,13 @@ repeat{
   fTree$har = h1.mod((sim.df$hARecomRate[s0.tpnSeg$host[fTree$V1]] + sim.df$hARecomRate[s0.tpnSeg$host[fTree$V2]]) / 2, host.0$hAReomH1)
 
   # 6 Inherit appropriate parameters
+  # COORD: the four "Transposon error" checks below and at the transposon stage assert that, without gene recombination,
+  #        no transposon-free chromosome can still be a parent. A copy loses its last transposon only two ways: an
+  #        unrepaired gap, which goes to tpnFail and costs that copy its fitness next generation, so it is never
+  #        sampled; or a repaired gap, which costs nothing and restores the transposon only if the template carries
+  #        one there. A prokaryote repairs from the complementary strand, which always carries it, so a strand can
+  #        never be run down; a diploid repairs from a homologous chromosome of another genotype, which may hold
+  #        nothing there. Hence the checks apply to haploids at any rate, and to diploids only at rate 0 (20261223).
   sim.df$familyTree = paste(fTree[,1], fTree[,2], sep = ";")
   sim.df$transposon = gsub("^;","", gsub(";$","", paste(fTree[,3], fTree[,4], sep = ";")))
   if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(sim.df$transposon=="")){stop("Transposon error on reproduction step")}
@@ -201,7 +208,7 @@ repeat{
   s0.tpnLen = lengths(s0.tpn)
   if(sum(s0.tpnLen)==0){ eLim = -1; break }
   s0.tpn = data.frame(tpn = unlist(s0.tpn), host = rep(seq_len(length(s0.tpn)), s0.tpnLen), fitness = 1)
-  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(!(seq_len(hPop) %in% s0.tpn$host))){stop("Transposon error on transposon expansion step")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(!(seq_len(hPop) %in% s0.tpn$host))){stop("Transposon error on transposon expansion step")} # same rule as the reproduction step
   s0.tpn = cbind(s0.tpn[s0.tpn$tpn!="",], tPn.io(s0.tpn$tpn))
   s0.tpn$numTpn = rep(s0.tpnLen, s0.tpnLen)
 
@@ -304,7 +311,7 @@ repeat{
   };rm(i, r)
   if(nrow(s0.final)<1){ eLim = -1; break }
   s0.final = cbind(s0.final, tPn.io(s0.final$tpn))
-  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & (length(seq_len(hPop)) != length(unique(s0.final$host)))){stop("Transposon error at end of transposon stage")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & (length(seq_len(hPop)) != length(unique(s0.final$host)))){stop("Transposon error at end of transposon stage")} # same rule as the reproduction step
 
   ##### Gene recombination stage (assume no transposons excise / add complications) #####
   cat(" Recombination\n")
@@ -454,7 +461,7 @@ repeat{
   ##### Harmonize all transposon records from all stages #####
   s0.final = aggregate(tpn ~ host, data = s0.final, FUN = function(x){paste0(x, collapse = ";")})
   sim.df$transposon = s0.final[match(as.numeric(row.names(sim.df)), s0.final$host),2]
-  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(is.na(sim.df$transposon))){stop("Transposon error at recombination stage")}
+  if(host.0$recom == 0 & (host.0$cell == "haploid" | host.0$homologousAutoRecom == 0) & any(is.na(sim.df$transposon))){stop("Transposon error at recombination stage")} # same rule as the reproduction step
   if(any(is.na(sim.df$transposon))){sim.df$transposon[is.na(sim.df$transposon)] = ""}
   sim.df$transposon = apply(sim.df, 1, FUN = function(x){return(tPn.x(x[3]))})
 }

@@ -303,28 +303,28 @@ flowchart TD
 
 ### What happens when a transposon jumps
 
-A jump cuts the transposon out of its site and leaves a double-strand break. The host repairs that break by homologous recombination with probability `homologousAutoRecom`; that probability is inherited as the parents' mean and may evolve (`hAReomH1`).
+A jump cuts the transposon out of its site and leaves a gap there. What the gap is depends on the cell, because the model's two copies mean different things: in a prokaryote they are the two strands of one molecule and a transposon is single-stranded, so one jump nicks a strand; in a diploid they are homologous chromosomes from different genotypes and a transposon is double-stranded, so one jump breaks a chromosome. Either gap is repaired from the other copy with probability `homologousAutoRecom`, inherited as the parents' mean and open to evolving (`hAReomH1`). A *prokaryote* double-strand break is something else: both strands losing their element at the same site in one generation. This model gives prokaryotes no non-homologous end-joining, so that is always lethal.
 
 ```mermaid
 flowchart TD
     J[Transposon jumps] --> N[Lands at a random site]
-    J --> B{Break repaired?}
-    B -- yes --> H{Sister site has the same insertion?}
-    H -- yes --> K[Source site keeps a copy]
-    H -- no --> E[Source site loses it]
-    B -- no --> F[Break recorded]
-    F --> L1[Broken copy: fitness 0]
-    F -. recombined over .-> R[Break cleared]
-    J --> D{Haploid sister copy jumped too?}
-    D -- yes --> L[Host: fitness 0]
+    J --> B{Gap repaired?}
+    B -- yes --> H{Other copy has it at that site?}
+    H -- yes --> K[Source site gets it back]
+    H -- no --> E[Source site repaired clean]
+    B -- no --> F[Gap recorded in tpnFail]
+    F --> L1[That copy: fitness 0]
+    F -. recombined over .-> R[Gap cleared]
+    J --> D{Prokaryote: both strands lost it?}
+    D -- yes --> L[Double-strand break, no NHEJ: host fitness 0]
 ```
 
-- **Landing site.** The new site is uniform over both chromosome copies, so a transposon can move to the other copy.
-- **Repair.** The break is repaired with probability `homologousAutoRecom`. Repair copies the matching stretch of the other chromosome copy. If that copy has the same insertion at the same site, the source site gets the transposon back; otherwise it ends up empty.
-- **Unrepaired break.** An unrepaired break is recorded in `tpnFail`, and the broken copy has fitness 0 in the next generation. If recombination that generation covers the broken gene, the break is cleared.
-- **Both haploid sister copies.** If the matching transposons on both haploid sister copies jump in the same generation, the host's fitness is 0 in the next generation, whether or not the breaks are repaired.
+- **Landing site.** The new site is uniform over both copies, so a transposon can move to the other copy.
+- **Repair.** The gap is repaired with probability `homologousAutoRecom`, copying the matching stretch of the other copy. In a prokaryote that is the complementary strand, which carries the same element at the same position, so the source site always gets it back — the element ends up at both sites. In a diploid it is the homologous chromosome, which may carry nothing there, and then the site is repaired clean and the element is gone.
+- **Unrepaired gap.** It is recorded in `tpnFail`, and that copy has fitness 0 in the next generation. If recombination that generation covers the broken gene, the gap is cleared.
+- **Prokaryote double-strand break.** If both strands lose their element at the same site in one generation, the host's fitness is 0 in the next generation, repaired or not.
 
-So when a copy's only transposon jumps away and the break isn't repaired, the empty copy can't become a parent. When the break *is* repaired and the sister copy carries nothing at that site, the copy is left transposon-free with no fitness penalty and goes on reproducing. Which of the two happens depends on what the template is. In a prokaryote the two copies are the strands of one molecule and a transposon is single-stranded, so the template is the complementary strand and always carries the element: the site is always restored, and a strand cannot be run down whatever `homologousAutoRecom` is. A diploid inherits two homologous chromosomes from different genotypes, so the template may hold nothing at that site; with `homologousAutoRecom > 0` and no gene recombination a diploid chromosome can therefore lose its transposons altogether.
+So a copy that loses its last transposon to an *unrepaired* gap cannot become a parent: it has fitness 0 that generation. A *repaired* gap costs nothing, so if the template held nothing at that site the copy is left transposon-free and goes on reproducing. Only a diploid reaches that state — a prokaryote repairs from the complementary strand, which always carries the element — which is why the transposon-presence checks in `simulate.r` apply to `recom = 0` runs only when the host is haploid or `homologousAutoRecom` is 0.
 
 ### Recombination
 
@@ -646,7 +646,7 @@ Raise `plotEvery` for large batches where intermediate results don't matter. Rep
     error   = function(e){ save.image("state_at_error.rda");   message("gEn ", gEn, ": ", conditionMessage(e)) })
   ```
 
-- **Built-in check.** `simulate.r` stops with `Transposon-free chromosome remains reproducible without recombination` if, with `recom = 0` and `homologousAutoRecom = 0`, a chromosome copy without transposons still has fitness above 0. Under those settings that can't happen legitimately.
+- **Built-in checks.** With `recom = 0`, `simulate.r` asserts that no transposon-free chromosome copy can still reproduce: `Transposon-free chromosome remains reproducible without recombination` when `homologousAutoRecom = 0`, and four `Transposon error ...` checks (reproduction step, transposon expansion step, end of transposon stage, recombination stage) whenever the host is haploid or `homologousAutoRecom = 0`. Outside those settings a diploid copy can legitimately be repaired clean and keep reproducing, so the checks stand down — see [What happens when a transposon jumps](#what-happens-when-a-transposon-jumps).
 
 ### Testing
 
@@ -699,4 +699,4 @@ Results made with code before these commits differ from current results for the 
 | `f38052e` | `asymmetricRecom` added to the host template: scenario numbers are renumbered, and `TRUE` makes a longer segment less likely to be donated | All runs; the donor rule itself: haploid `recom > 0` |
 | `f38052e` | 1000 generations instead of 200 when `jumpH1`, `copyH1` and `hAReomH1` all evolve | Those runs |
 | `3f7af98` | A run can stop at a wall-clock budget and carry on in a later job (`TPN_BUDGET_MIN`); the saved state now carries the generation reached and the random number state, so a chunked run reproduces an uninterrupted one exactly | Runtime only, when `--budget` is used |
-| `bbd572e` | The transposon-presence checks of a `recom = 0` run now also need the host to be haploid or `homologousAutoRecom` to be 0. An excision whose template holds nothing at that site is repaired clean, leaving that chromosome transposon-free and still reproducing with no fitness penalty, which the checks read as a bug and stopped the run. Only a diploid reaches that state: a prokaryote repairs from the complementary strand, which always carries the element | Diploid `recom = 0` with `homologousAutoRecom > 0`: those runs died part-way instead of finishing |
+| `561f8bb` | The transposon-presence checks of a `recom = 0` run now also need the host to be haploid or `homologousAutoRecom` to be 0. An excision whose template holds nothing at that site is repaired clean, leaving that chromosome transposon-free and still reproducing with no fitness penalty, which the checks read as a bug and stopped the run. Only a diploid reaches that state: a prokaryote repairs from the complementary strand, which always carries the element | Diploid `recom = 0` with `homologousAutoRecom > 0`: those runs died part-way instead of finishing |

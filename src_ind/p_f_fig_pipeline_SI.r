@@ -247,7 +247,7 @@ draw <- function() {
              "per Tn: w of its gene (1 if intergenic)\n− size / genome length × transposonEffect, ≥ 0\nW = product over its Tn (1 without Tn)", oi["blue"])
   path(c(X[2], X[2]), c(t0 - 3.8, r1$top))
   r2 <- step(X[2], r1$bot - gb, CW, "6", "Breaks",
-             "unrepaired break last gen. (tpnFail) → W = 0\nhaploid: Tn and its sister copy both\njumped (lethal break) → host W = 0", oi["blue"])
+             "unrepaired gap last gen. (tpnFail) → W = 0\nhaploid: both strands lose it at one site\n(double-strand break, no NHEJ) → host W = 0", oi["blue"])
   d2 <- diamond(X[2], r2$bot - gb - 4.2, 24, 8.4, "all W = 0 ?", oi["blue"])
   path(c(X[2], X[2]), c(r1$bot, r2$top)); path(c(X[2], X[2]), c(r2$bot, d2$top))
   path(c(d2$r, d2$r + 5.2), c(d2$y, d2$y), col = oi["grey"], lty = "22"); yn(d2$r + 0.6, d2$y + 1.3, "yes")
@@ -274,7 +274,7 @@ draw <- function() {
   a2 <- step(X[3], a1$bot - gb, CW, "10", "Draw events (valid Tn only)",
              "jump?, copy? ~ Bernoulli(rate)\nrepair ~ Bernoulli(homologousAutoRecom)\ncopies ~ Poisson(1), ≥ 1", oi["orange"])
   a3 <- step(X[3], a2$bot - gb, CW, "11", "Jump (cut-and-paste)",
-             "new site uniform over both copies\nrepaired + other copy has Tn there → kept,\nelse source empty; unrepaired → tpnFail", oi["orange"])
+             "new site uniform over both copies\nrepaired + template has Tn there → kept\n(haploid: complementary strand always has)\nelse source cleared; unrepaired → tpnFail", oi["orange"])
   a4 <- step(X[3], a3$bot - gb, CW, "12", "Copy (copy-and-paste)",
              "random sites, kept only if copyDir allows\n(both | to terminus | to origin)", oi["orange"])
   a5 <- step(X[3], a4$bot - gb, CW, "13", "Overlap check (tPn.x)",
